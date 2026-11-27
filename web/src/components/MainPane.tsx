@@ -10,6 +10,7 @@ import { Chat } from './Chat';
 import { FriendsView } from './FriendsView';
 import { MemberList } from './MemberList';
 import { CallView } from './CallView';
+import { ForumView } from './ForumView';
 
 export function MainPane() {
   const view = useStore((s) => s.view);
@@ -53,6 +54,14 @@ export function MainPane() {
     return <main className="main"><CallView channelId={channel.id} /></main>;
   }
   const thread = openThreadId ? findChannel(openThreadId) : undefined;
+  if (channel.type === 'forum') {
+    return (
+      <main className="main">
+        <ForumView channel={channel} />
+        {thread && <div className="thread-panel"><Chat channel={thread} isThread onClose={() => set({ openThreadId: null })} /></div>}
+      </main>
+    );
+  }
   return (
     <main className="main">
       <Chat channel={channel} />

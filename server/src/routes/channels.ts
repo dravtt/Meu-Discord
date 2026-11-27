@@ -10,7 +10,7 @@ import { loadMessages, serializeChannel } from '../serializers.js';
 export const channelsRouter = Router();
 channelsRouter.use(requireAuth);
 
-const SERVER_TYPES = ['text', 'voice', 'category'] as const;
+const SERVER_TYPES = ['text', 'voice', 'category', 'forum'] as const;
 
 channelsRouter.post('/servers/:serverId/channels', async (req, res) => {
   const serverId = String(req.params.serverId);
@@ -108,6 +108,18 @@ channelsRouter.post('/channels/:channelId/messages/:messageId/threads', async (r
   await emitToChannel(channel, 'thread:create', serializeChannel(thread));
   const [updated] = await loadMessages([message.id], uid(req));
   await emitToChannel(channel, 'message:update', updated);
+  res.status(201).json(serializeChannel(thread));
+});
+
+/** A new topic in a "Tópicos" channel: a thread named by the title. The first post is then sent to the thread as a normal message. */
+channelsRouter.post('/channels/:channelId/topics', async (req, res) => {
+  const { channel } = await requireChannel(String(req.params.channelId), uid(req), P.SEND_MESSAGES);
+  if (channel.type !== 'forum') throw badRequest('Este canal não é de tópicos');
+  const { title } = z.object({ title: z.string().trim().min(1).max(100) }).parse(req.body);
+  const thread = await one(
+    "INSERT INTO channels (server_id, parent_id, type, name, owner_id) VALUES ($1, $2, 'thread', $3, $4) RETURNING *",
+    [channel.server_id, channel.id, title, uid(req)]);
+  await emitToChannel(channel, 'thread:create', serializeChannel(thread));
   res.status(201).json(serializeChannel(thread));
 });
 

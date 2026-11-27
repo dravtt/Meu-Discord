@@ -1,4 +1,4 @@
-import { Link, Sparkles, Volume2 } from 'lucide-react';
+import { Link, MessagesSquare, Sparkles, Volume2 } from 'lucide-react';
 import type { MouseEvent } from 'react';
 import { useEffect, useState } from 'react';
 import { api, assetUrl } from '../../lib/api';
@@ -217,7 +217,7 @@ export function InviteModal({ serverId }: { serverId: string }) {
 
 export function CreateChannelModal({ serverId, parentId, category }: { serverId: string; parentId?: string; category?: boolean }) {
   const server = useStore((s) => s.servers[serverId]);
-  const [type, setType] = useState<'text' | 'voice'>('text');
+  const [type, setType] = useState<'text' | 'voice' | 'forum'>('text');
   const [name, setName] = useState('');
   const [parent, setParent] = useState(parentId ?? '');
   const [isPrivate, setPrivate] = useState(false);
@@ -237,6 +237,7 @@ export function CreateChannelModal({ serverId, parentId, category }: { serverId:
         <div className="radio-cards">
           <button className={type === 'text' ? 'active' : ''} onClick={() => setType('text')}><strong># Texto</strong><small>Mensagens, imagens, opiniões e piadas</small></button>
           <button className={type === 'voice' ? 'active' : ''} onClick={() => setType('voice')}><strong><Volume2 size={16} /> Voz</strong><small>Conversem por voz, vídeo e compartilhem a tela</small></button>
+          <button className={type === 'forum' ? 'active' : ''} onClick={() => setType('forum')}><strong><MessagesSquare size={16} /> Tópicos</strong><small>Cada assunto vira um tópico com título e conversa própria</small></button>
         </div>
       )}
       <label>Nome<input value={name} maxLength={100} onChange={(e) => setName(e.target.value)} placeholder={category ? 'nova categoria' : 'novo-canal'} autoFocus /></label>

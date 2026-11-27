@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Hash, HeadphoneOff, MicOff, Plus, Settings, Users, Video, Volume2, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Hash, HeadphoneOff, MessagesSquare, MicOff, Plus, Settings, Users, Video, Volume2, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useRef, useState } from 'react';
 import { useStore, set, dmName, memberName } from '../lib/store';
@@ -117,7 +117,7 @@ function ServerSidebar({ server }: { server: Server }) {
   const categories = server.channels.filter((c) => c.type === 'category').sort((a, b) => a.position - b.position);
   const childrenOf = (parentId: string | null) => server.channels
     .filter((c) => c.type !== 'category' && c.parentId === parentId)
-    .sort((a, b) => (a.type === b.type ? a.position - b.position : a.type === 'text' ? -1 : 1));
+    .sort((a, b) => ((a.type === 'voice') === (b.type === 'voice') ? a.position - b.position : a.type === 'voice' ? 1 : -1));
 
   const menuItems: [string, () => void, boolean, boolean?][] = [
     ['Convidar pessoas', () => openModal(<InviteModal serverId={server.id} />), has(server.permissions, P.CREATE_INVITE)],
@@ -138,7 +138,7 @@ function ServerSidebar({ server }: { server: Server }) {
             if (c.type === 'voice') { set({ view: { kind: 'server', serverId: server.id, channelId: c.id }, openThreadId: null }); void joinCall(c.id); }
             else set({ view: { kind: 'server', serverId: server.id, channelId: c.id }, openThreadId: null });
           }}>
-            <span className="channel-icon">{c.type === 'voice' ? <Volume2 size={18} /> : <Hash size={18} />}</span>
+            <span className="channel-icon">{c.type === 'voice' ? <Volume2 size={18} /> : c.type === 'forum' ? <MessagesSquare size={18} /> : <Hash size={18} />}</span>
             <span className="channel-name">{c.name}</span>
             {!!rs?.mentions && <span className="badge inline">{rs.mentions}</span>}
           </button>

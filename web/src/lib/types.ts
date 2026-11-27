@@ -53,7 +53,7 @@ export interface Channel {
   id: string;
   serverId: string | null;
   parentId: string | null;
-  type: 'text' | 'voice' | 'category' | 'dm' | 'group_dm' | 'thread';
+  type: 'text' | 'voice' | 'category' | 'dm' | 'group_dm' | 'thread' | 'forum';
   name: string;
   topic: string;
   position: number;
