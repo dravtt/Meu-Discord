@@ -26,6 +26,8 @@ export function MainPane() {
     if (view.kind !== 'server' || !server) return;
     if (view.channelId && server.channels.some((c) => c.id === view.channelId)) return;
     const first = server.channels.filter((c) => c.type === 'text').sort((a, b) => a.position - b.position)[0];
+    // With no text channel left there is nothing to pick; setting the same empty view again would loop forever (blank screen).
+    if (!first && !view.channelId) return;
     set({ view: { kind: 'server', serverId: server.id, channelId: first?.id } });
   }, [view, server]);
 
@@ -45,7 +47,7 @@ export function MainPane() {
   }
   if (!server) return <main className="main" />;
   const channel = server.channels.find((c) => c.id === view.channelId);
-  if (!channel) return <main className="main empty-state"><p>Nenhum canal de texto disponível.</p></main>;
+  if (!channel) return <main className="main empty-state"><p>Este servidor ainda não tem canal de texto. Crie um novo canal ou entre em um canal de voz.</p></main>;
 
   if (channel.type === 'voice') {
     return <main className="main"><CallView channelId={channel.id} /></main>;
