@@ -47,7 +47,7 @@ export function ChannelSettings({ channelId, serverId }: { channelId: string; se
         <small className="muted">{channel.type === 'category' ? 'Categoria' : `#${channel.name}`}</small>
         <button className={tab === 'overview' ? 'active' : ''} onClick={() => setTab('overview')}>Visão geral</button>
         <button className={tab === 'perms' ? 'active' : ''} onClick={() => setTab('perms')}>Permissões</button>
-        <button className="danger" onClick={() => confirmDialog('Excluir canal', `Excluir "${channel.name}"? As mensagens serão perdidas.`, 'Excluir', async () => { await api(`/channels/${channel.id}`, { method: 'DELETE' }); })}>Excluir canal</button>
+        <button className="danger" onClick={() => confirmDialog(channel.type === 'category' ? 'Excluir categoria' : 'Excluir canal', channel.type === 'category' ? `Excluir a categoria "${channel.name}"? Os canais dentro dela não são apagados, só ficam sem categoria.` : `Excluir "${channel.name}"? As mensagens serão perdidas.`, 'Excluir', async () => { await api(`/channels/${channel.id}`, { method: 'DELETE' }); closeModal(); })}>{channel.type === 'category' ? 'Excluir categoria' : 'Excluir canal'}</button>
       </nav>
       <div className="settings-body">
         <button className="icon-btn close" onClick={closeModal}><X size={20} /></button>

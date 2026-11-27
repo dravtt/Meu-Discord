@@ -185,6 +185,9 @@ function ServerSidebar({ server }: { server: Server }) {
                 {collapsed[cat.id] ? <ChevronRight size={12} /> : <ChevronDown size={12} />} {cat.name}
               </button>
               {has(server.permissions, P.MANAGE_CHANNELS) && (
+                <button className="icon-btn small hover-only" title="Editar categoria" onClick={() => openModal(<ChannelSettings channelId={cat.id} serverId={server.id} />)}><Settings size={15} /></button>
+              )}
+              {has(server.permissions, P.MANAGE_CHANNELS) && (
                 <button className="icon-btn small" title="Criar canal" onClick={() => openModal(<CreateChannelModal serverId={server.id} parentId={cat.id} />)}><Plus size={16} /></button>
               )}
             </div>
