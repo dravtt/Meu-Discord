@@ -78,11 +78,14 @@ export function SubMenu({ label, children }: { label: string; children: ReactNod
   const [open, setOpen] = useState(false);
   const [left, setLeft] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  // Closing waits a moment, so the mouse can cross the gap to the submenu (or cut the corner) without it vanishing.
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(closeTimer.current), []);
   useLayoutEffect(() => {
     if (open && ref.current) setLeft(ref.current.getBoundingClientRect().right + 200 > innerWidth);
   }, [open]);
   return (
-    <div ref={ref} className="ctx-sub" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+    <div ref={ref} className="ctx-sub" onMouseEnter={() => { clearTimeout(closeTimer.current); setOpen(true); }} onMouseLeave={() => { clearTimeout(closeTimer.current); closeTimer.current = setTimeout(() => setOpen(false), 250); }}>
       <button className="ctx-item" onClick={() => setOpen(!open)}><span className="ctx-label">{label}</span><ChevronRight size={16} /></button>
       {open && <div className={`ctx-menu nested ${left ? 'left' : ''}`}>{children}</div>}
     </div>
