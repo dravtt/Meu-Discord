@@ -122,6 +122,30 @@ function NoteModal({ userId, name }: { userId: string; name: string }) {
   );
 }
 
+/** Change a member's server nickname: your own (needs "Alterar o próprio apelido") or someone else's ("Gerenciar apelidos", below your role). */
+function MemberNicknameModal({ serverId, userId, name }: { serverId: string; userId: string; name: string }) {
+  const me = useStore((s) => s.me)!;
+  const isMe = userId === me.id;
+  const current = useStore((s) => s.servers[serverId]?.members.find((m) => m.user.id === userId)?.nickname ?? '');
+  const [value, setValue] = useState(current);
+  const [error, setError] = useState<string | null>(null);
+  async function save() {
+    try {
+      await api(`/servers/${serverId}/members/${isMe ? '@me' : userId}`, { method: 'PATCH', body: { nickname: value.trim() || null } });
+      closeModal();
+    } catch (e) { setError((e as Error).message); }
+  }
+  return (
+    <Dialog title={isMe ? 'Alterar apelido' : `Apelido de ${name}`} footer={<>
+      <button className="btn ghost" onClick={closeModal}>Cancelar</button>
+      <button className="btn primary" onClick={save}>Salvar</button>
+    </>}>
+      <label>Apelido<input value={value} maxLength={32} onChange={(e) => setValue(e.target.value)} placeholder="Deixe vazio para usar o nome da pessoa" autoFocus onKeyDown={(e) => { if (e.key === 'Enter') void save(); }} /></label>
+      {error && <p className="error">{error}</p>}
+    </Dialog>
+  );
+}
+
 function VolumeSlider({ userId }: { userId: string }) {
   const volume = usePrefs((p) => p.userVolume[userId] ?? 100);
   return (
@@ -176,6 +200,7 @@ export function UserMenu({ userId, serverId }: { userId: string; serverId?: stri
   const name = findName(userId);
   const inviteTargets = Object.values(servers).filter((s) => has(s.permissions, P.CREATE_INVITE) && !s.members.some((m) => m.user.id === userId));
   const canRoles = server && has(server.permissions, P.MANAGE_ROLES);
+  const canNick = !!server && server.members.some((m) => m.user.id === userId) && has(server.permissions, isMe ? P.CHANGE_NICKNAME : P.MANAGE_NICKNAMES);
 
   return (
     <>
@@ -183,6 +208,7 @@ export function UserMenu({ userId, serverId }: { userId: string; serverId?: stri
       {!isMe && <MenuItem label="Mensagem" onClick={() => void openDm(userId)} />}
       {!isMe && <MenuItem label="Iniciar chamada" onClick={async () => { const dm = await openDm(userId); void joinCall(dm.id); }} />}
       {!isMe && <MenuItem label="Adicionar nota" hint="Visível apenas para você" onClick={() => openModal(<NoteModal userId={userId} name={name} />)} />}
+      {canNick && <MenuItem label="Alterar apelido" onClick={() => openModal(<MemberNicknameModal serverId={server!.id} userId={userId} name={name} />)} />}
       {inCallWithThem && <>
         <MenuSep />
         <VolumeSlider userId={userId} />
