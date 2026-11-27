@@ -33,8 +33,11 @@ export async function serverSnapshot(serverId: string, userId: string) {
     const cp = await channelPermissions(c, userId);
     if (c.type === 'category' || has(cp, P.VIEW_CHANNEL)) visible.push({ ...serializeChannel(c), permissions: cp });
   }
-  // Hide categories with no visible children unless the viewer can manage channels.
-  const shown = visible.filter((c) => c.type !== 'category' || has(perms, P.MANAGE_CHANNELS) || visible.some((x) => x.parentId === c.id));
+  // Hide categories with no visible children unless the viewer can manage channels, or the category was set up
+  // on purpose (has permission overwrites) and the viewer is allowed to see it, even if it is still empty.
+  const configured = new Set((await query<{ channel_id: string }>('SELECT DISTINCT o.channel_id FROM overwrites o JOIN channels c ON c.id = o.channel_id WHERE c.server_id = $1', [serverId])).map((r) => r.channel_id));
+  const shown = visible.filter((c) => c.type !== 'category' || has(perms, P.MANAGE_CHANNELS) || visible.some((x) => x.parentId === c.id)
+    || (configured.has(c.id) && has(c.permissions, P.VIEW_CHANNEL)));
   const roles = await query('SELECT * FROM roles WHERE server_id = $1 ORDER BY position DESC', [serverId]);
   const members = await query('SELECT user_id FROM members WHERE server_id = $1 ORDER BY joined_at', [serverId]);
   const overwrites = has(perms, P.MANAGE_ROLES) || has(perms, P.MANAGE_CHANNELS)
