@@ -1060,3 +1060,12 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 4px; background: v
 .forum-topic:hover, .forum-topic.active { background: var(--bg-3); }
 .forum-topic strong { font-size: 15px; }
 .forum-empty { margin: 40px auto; text-align: center; }
+
+/* Phone attach menu: photo/video or document */
+.attach-anchor { position: relative; display: inline-flex; }
+.attach-backdrop { position: fixed; inset: 0; z-index: 40; }
+.attach-menu { position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 41; min-width: 250px; background: var(--bg-1); border: 1px solid var(--border); border-radius: 12px; padding: 6px; box-shadow: 0 8px 30px rgba(0,0,0,.45); display: flex; flex-direction: column; }
+.attach-menu button { display: flex; align-items: center; gap: 10px; padding: 12px; border-radius: 8px; text-align: left; font-size: 15px; }
+.attach-menu button:hover { background: var(--bg-3); }
+/* On touch screens a tap leaves :hover/:focus behind; do not leave a coloured square on the button. */
+@media (hover: none) { .icon-btn:hover, .icon-btn:focus, .icon-btn:active { background: transparent; } }

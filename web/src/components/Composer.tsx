@@ -1,4 +1,4 @@
-import { FileText, CirclePlus, Send, Smile, X } from 'lucide-react';
+import { FileText, CirclePlus, Image as ImageIcon, Send, Smile, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react';
 import { useStore, set, get, addMessage, memberName } from '../lib/store';
 import { ApiError, api } from '../lib/api';
@@ -35,6 +35,9 @@ export function Composer({ channel, canAttach, placeholder }: { channel: Channel
   const lastTyping = useRef(0);
   const input = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const mediaInput = useRef<HTMLInputElement>(null);
+  const docInput = useRef<HTMLInputElement>(null);
+  const [attachMenu, setAttachMenu] = useState(false);
   const replyTo = useStore((s) => s.replyTo[channel.id] ?? null);
   const mutedUntil = useMutedUntil();
 
@@ -113,9 +116,11 @@ export function Composer({ channel, canAttach, placeholder }: { channel: Channel
     }
   }
 
-  function addFiles(list: FileList | File[]) {
+  function addFiles(input: FileList | File[]) {
     if (!canAttach) return setError('Você não pode enviar arquivos aqui');
-    const tooBig = [...list].find((f) => f.size > 80 * 1024 * 1024);
+    // A FileList is emptied when the <input> is reset right after, so copy it before React uses it.
+    const list = [...input];
+    const tooBig = list.find((f) => f.size > 80 * 1024 * 1024);
     if (tooBig) return setError(`${tooBig.name} passa de 80 MB`);
     setFiles((prev) => [...prev, ...list].slice(0, MAX_FILES));
   }
@@ -155,8 +160,24 @@ export function Composer({ channel, canAttach, placeholder }: { channel: Channel
       {mutedUntil && <div className="muted-banner">Você foi silenciado pelo antispam e volta a poder mandar mensagens às <strong>{mutedUntil.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</strong>.</div>}
       {error && !mutedUntil && <div className="composer-error">{error}</div>}
       <div className="composer">
-        {canAttach && <button className="icon-btn" title="Enviar arquivo" onClick={() => fileInput.current?.click()}><CirclePlus size={22} /></button>}
+        {canAttach && (
+          <div className="attach-anchor">
+            {/* Phones: the system picker mixes "Photo library" and "Files" and often only offers pictures, so the two are separate choices. */}
+            <button className="icon-btn" title="Enviar arquivo" onClick={() => (window.matchMedia('(pointer: coarse)').matches ? setAttachMenu(!attachMenu) : fileInput.current?.click())}><CirclePlus size={22} /></button>
+            {attachMenu && (
+              <>
+                <div className="attach-backdrop" onClick={() => setAttachMenu(false)} />
+                <div className="attach-menu">
+                  <button onClick={() => { setAttachMenu(false); mediaInput.current?.click(); }}><ImageIcon size={18} /> Foto ou vídeo</button>
+                  <button onClick={() => { setAttachMenu(false); docInput.current?.click(); }}><FileText size={18} /> Documento (PDF, Word, Excel…)</button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
         <input ref={fileInput} type="file" multiple hidden onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ''; }} />
+        <input ref={mediaInput} type="file" multiple hidden accept="image/*,video/*" onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ''; }} />
+        <input ref={docInput} type="file" multiple hidden accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.rtf,.zip,.rar,.7z,.odt,.ods,application/*,text/*,audio/*" onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ''; }} />
         <textarea ref={input} rows={1} value={text} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} onKeyDown={onKeyDown} onPaste={onPaste} maxLength={4000} disabled={!!mutedUntil} />
         <div className="picker-anchor">
           <button className="icon-btn" title="Emoji" onClick={() => setPicker(!picker)}><Smile size={22} /></button>
