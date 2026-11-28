@@ -11,7 +11,7 @@ export const useGameDetect = create<{ available: boolean; checkedAt: number | nu
 }));
 
 /**
- * In the desktop app, checks every 20 s which game is open and shows it as "Jogando …" — but only
+ * In the desktop app, checks every minute which game is open and shows it as "Jogando …" — but only
  * while the person is Disponível. Each check also sends the game to the server, which adds up the
  * time played that week. Browsers cannot see other programs, so nothing happens there.
  */
@@ -38,6 +38,6 @@ export function startGameDetection() {
     } finally { busy = false; }
   }
   void check();
-  const t = setInterval(() => void check(), 20_000);
+  const t = setInterval(() => void check(), 60_000);
   return () => clearInterval(t);
 }

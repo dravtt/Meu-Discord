@@ -1,4 +1,5 @@
 const { execFile } = require('node:child_process');
+const os = require('node:os');
 
 /**
  * Games the desktop app recognizes by their process name, so "Jogando …" shows up on its own.
@@ -83,7 +84,9 @@ function gameFromPath(full) {
 
 function run(cmd, args) {
   return new Promise((resolve) => {
-    execFile(cmd, args, { windowsHide: true, maxBuffer: 16 * 1024 * 1024, timeout: 15_000 }, (err, out) => resolve(err ? '' : out));
+    const child = execFile(cmd, args, { windowsHide: true, maxBuffer: 16 * 1024 * 1024, timeout: 15_000 }, (err, out) => resolve(err ? '' : out));
+    // Listing programs can use a lot of CPU for a moment; keep it from competing with the app and the call.
+    try { os.setPriority(child.pid, os.constants.priority.PRIORITY_LOW); } catch { /* ignore */ }
   });
 }
 
