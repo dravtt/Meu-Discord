@@ -39,8 +39,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 /** Programs that live in game folders but are not the game itself. */
-const NOT_A_GAME = /launcher|crash|anticheat|easyanticheat|battleye|beservice|redist|setup|unins|helper|updater|overlay|reporter|dxsetup|vcredist|cefprocess|webview|bootstrap|prereq/i;
-const SKIP_DIRS = new Set(['steamworks shared', 'steamvr', 'steam controller configs', 'launcher', 'directxredist', 'epic online services', 'riot client']);
+const NOT_A_GAME = /wallpaper(32|64|_engine)|soundpad|obs(64)?\.exe|launcher|crash|anticheat|easyanticheat|battleye|beservice|redist|setup|unins|helper|updater|overlay|reporter|dxsetup|vcredist|cefprocess|webview|bootstrap|prereq/i;
+const SKIP_DIRS = new Set(['wallpaper_engine', 'steamworks shared', 'steamvr', 'steam controller configs', 'launcher', 'directxredist', 'epic online services', 'riot client']);
 
 /** Steam libraries: "installdir" -> { steamId, name }, read from appmanifest_*.acf and cached for 10 min. */
 const libraries = new Map();
@@ -87,34 +87,65 @@ function run(cmd, args) {
   });
 }
 
-/** Running programs: their file name (lowercased) and, on Windows, their full path when readable. */
+/**
+ * Running programs: pid, file name (lowercased) and, on Windows, the full path when readable.
+ * `fg` is the pid of the program whose window is in front right now (null when unknown).
+ */
 async function processes() {
   if (process.platform !== 'win32') {
-    const out = await run('ps', ['-A', '-o', 'comm=']);
-    return out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((p) => ({ name: p.split('/').pop().toLowerCase(), path: p }));
+    const out = await run('ps', ['-A', '-o', 'pid=,comm=']);
+    const list = out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => {
+      const m = /^(\d+)\s+(.*)$/.exec(l);
+      return m ? { pid: Number(m[1]), name: m[2].split('/').pop().toLowerCase(), path: m[2] } : null;
+    }).filter(Boolean);
+    return { list, fg: null };
   }
-  const out = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-    '[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Process | ForEach-Object { $_.ProcessName + ".exe|" + $_.Path }']);
-  return out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => {
-    const [name, p] = l.split('|');
-    return { name: name.toLowerCase(), path: p || '' };
-  });
+  const script = [
+    '[Console]::OutputEncoding=[Text.Encoding]::UTF8',
+    "Add-Type -Namespace W -Name U -MemberDefinition '[DllImport(\"user32.dll\")] public static extern System.IntPtr GetForegroundWindow(); [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint p);'",
+    '$fg=[uint32]0; $h=[W.U]::GetForegroundWindow(); [void][W.U]::GetWindowThreadProcessId($h,[ref]$fg)',
+    '"FG|" + $fg',
+    'Get-Process | ForEach-Object { "P|" + $_.Id + "|" + $_.ProcessName + ".exe|" + $_.Path }',
+  ].join('; ');
+  const out = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script]);
+  let fg = null;
+  const list = [];
+  for (const l of out.split(/\r?\n/).map((x) => x.trim()).filter(Boolean)) {
+    const parts = l.split('|');
+    if (parts[0] === 'FG') { fg = Number(parts[1]) || null; continue; }
+    if (parts[0] === 'P') list.push({ pid: Number(parts[1]), name: (parts[2] ?? '').toLowerCase(), path: parts[3] || '' });
+  }
+  return { list, fg };
 }
 
 const pack = (g) => ({ name: g.name, ...(g.steamId ? { steamId: g.steamId } : {}), ...(g.catalogId ? { catalogId: g.catalogId } : {}) });
 
-/** The game that is open right now (games from the known list first, then any Steam/Epic/Riot game), or null. */
-async function runningGame() {
-  const list = await processes();
+const GRACE_MS = 10 * 60_000;
+const last = { game: null, at: 0 };
+
+/**
+ * Chooses the game to show. Only a game whose window is in FRONT counts as "playing" (so something
+ * running in the background, like a wallpaper app, does not). If you alt-tab away, the game stays for
+ * 10 minutes while it is still running. With no way to know the front window, any running game counts.
+ */
+function pickGame(list, fg, now = Date.now(), memory = last) {
+  const games = [];
   for (const p of list) {
-    const g = byExe.get(p.name);
-    if (g) return pack(g);
+    const g = byExe.get(p.name) ?? (p.path ? gameFromPath(p.path) : null);
+    if (g) games.push({ pid: p.pid, game: pack(g) });
   }
-  for (const p of list) {
-    const g = p.path && gameFromPath(p.path);
-    if (g) return pack(g);
-  }
+  if (fg === null) return games[0]?.game ?? null;
+  const front = games.find((x) => x.pid === fg);
+  if (front) { memory.game = front.game; memory.at = now; return front.game; }
+  if (memory.game && now - memory.at < GRACE_MS && games.some((x) => x.game.name === memory.game.name)) return memory.game;
+  memory.game = null;
   return null;
 }
 
-module.exports = { runningGame, gameFromPath };
+/** The game being played right now, or null. */
+async function runningGame() {
+  const { list, fg } = await processes();
+  return pickGame(list, fg);
+}
+
+module.exports = { runningGame, gameFromPath, pickGame };
