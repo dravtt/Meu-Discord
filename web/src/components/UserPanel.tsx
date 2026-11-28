@@ -113,7 +113,7 @@ export function UserPanel() {
 }
 
 /** Network bars with a hover card: live ping to the server and a small graph of the last minute or so. */
-function SignalBars({ cls }: { cls: string }) {
+function SignalBars({ cls, children }: { cls: string; children?: React.ReactNode }) {
   const samples = usePing((s) => s.samples);
   const ok = samples.filter((v): v is number => v !== null);
   const last = samples[samples.length - 1];
@@ -126,6 +126,7 @@ function SignalBars({ cls }: { cls: string }) {
   return (
     <span className="signal-wrap">
       <Signal size={18} className={cls} />
+      {children}
       <span className="signal-tip">
         <strong className={quality}>{last == null ? (samples.length ? 'Sem resposta' : 'Medindo…') : `${last} ms`}</strong>
         <small>Ping até o servidor{avg !== null ? ` · média ${avg} ms` : ''}</small>
@@ -158,11 +159,12 @@ export function VoiceBar() {
   return (
     <div className="voice-bar">
       <div className="voice-bar-top">
-        <SignalBars cls={error ? 'error' : connecting ? 'warn' : 'ok'} />
+        <SignalBars cls={error ? 'error' : connecting ? 'warn' : 'ok'} >
         <button className="voice-bar-info" onClick={open} title="Abrir chamada">
           <strong className={error ? 'error' : connecting ? 'warn' : 'ok'}>{error ? 'Falha na voz' : connecting ? 'Conectando…' : 'Voz conectada'}</strong>
           <small>{error ?? where}</small>
         </button>
+        </SignalBars>
         <button className="icon-btn danger" title="Desconectar" onClick={() => (error && !channelId ? useCall.setState({ error: null }) : leaveCall())}><PhoneOff size={18} /></button>
       </div>
       {channelId && (
