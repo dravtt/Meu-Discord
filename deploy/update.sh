@@ -11,6 +11,15 @@ prev_id=$(docker inspect -f '{{.Image}}' voka-app)
 lock
 confirm "Atualizar o Voka? (backup do banco + nova versão; o site fica indisponível ~30 s)"
 
+if ! grep -q '^DATA_KEY=.\+' .env; then
+  step "Criando a chave que protege e-mail e data de nascimento (DATA_KEY)"
+  novo=$(openssl rand -hex 32)
+  if grep -q '^DATA_KEY=' .env; then sed -i "s|^DATA_KEY=.*|DATA_KEY=$novo|" .env
+  else printf '\n# Chave que criptografa e-mail e data de nascimento. NAO PERCA: sem ela esses dados nao abrem. Guarde copia fora do servidor.\nDATA_KEY=%s\n' "$novo" >> .env; fi
+  echo "  Chave criada em deploy/.env (não é mostrada aqui). Peça ao administrador para guardar uma cópia do arquivo deploy/.env em lugar seguro, FORA do servidor."
+  load_env
+fi
+
 step "Backup verificado do banco"
 bk=$(backup_now antes-update); echo "  $bk"
 

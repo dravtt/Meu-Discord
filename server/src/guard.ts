@@ -1,3 +1,4 @@
+import { readBirthdate } from './pii.js';
 import { promises as dns } from 'node:dns';
 import { config } from './config.js';
 import { HttpError } from './errors.js';
@@ -112,9 +113,10 @@ export function ageOn(birthdate: string | Date, today = new Date()) {
 
 /** +18 servers: only adults may join or see them. */
 export async function assertAdult(userId: string) {
-  const u = await one<{ birthdate: Date | null }>('SELECT birthdate FROM users WHERE id = $1', [userId]);
-  if (!u?.birthdate) throw new HttpError(403, 'Este servidor é +18. Informe sua data de nascimento em Configurações > Minha conta para entrar.');
-  if (ageOn(u.birthdate) < 18) throw new HttpError(403, 'Este servidor é só para maiores de 18 anos.');
+  const row = await one<{ birthdate: Date | null; birthdate_enc: string | null }>('SELECT birthdate, birthdate_enc FROM users WHERE id = $1', [userId]);
+  const bd = row ? readBirthdate(row) : null;
+  if (!bd) throw new HttpError(403, 'Este servidor é +18. Informe sua data de nascimento em Configurações > Minha conta para entrar.');
+  if (ageOn(bd) < 18) throw new HttpError(403, 'Este servidor é só para maiores de 18 anos.');
 }
 
 /* ---------- e-mail ---------- */

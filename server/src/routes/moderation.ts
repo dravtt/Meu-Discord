@@ -1,3 +1,4 @@
+import { decryptField } from '../pii.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { one, query } from '../db.js';
@@ -23,7 +24,7 @@ export async function isAdmin(userId: string) {
     'SELECT username, email, email_verified, id = (SELECT id FROM users ORDER BY created_at, id LIMIT 1) AS first FROM users WHERE id = $1', [userId]);
   if (!u) return false;
   if (config.adminEmails.length || config.admins.length) {
-    return (!!u.email && u.email_verified && config.adminEmails.includes(u.email.toLowerCase())) || config.admins.includes(u.username);
+    return (!!u.email && u.email_verified && config.adminEmails.includes(decryptField(u.email)!.toLowerCase())) || config.admins.includes(u.username);
   }
   return config.firstUserAdmin && u.first;
 }

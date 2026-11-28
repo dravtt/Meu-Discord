@@ -10,6 +10,7 @@ import { createHash, randomInt } from 'node:crypto';
 import { config } from '../config.js';
 import { ageOn, assertDeliverableEmail, clearLimit, rateLimit } from '../guard.js';
 import { isAdmin } from './moderation.js';
+import { birthdateColumns, decryptField, emailHash, encryptField, readBirthdate } from '../pii.js';
 import { sendLoginAlert, sendPasswordResetCode, sendVerificationCode } from '../mail.js';
 
 export const authRouter = Router();
@@ -38,12 +39,13 @@ authRouter.post('/auth/register', async (req, res) => {
   rateLimit(`register:${req.ip}`, 10, 60 * 60 * 1000, 'Muitas contas criadas daqui. Tente de novo mais tarde.');
   if (ageOn(body.birthdate) < MIN_AGE) throw new HttpError(400, `Você precisa ter pelo menos ${MIN_AGE} anos para usar o Voka.`);
   if (await one('SELECT 1 FROM users WHERE username = $1', [body.username])) throw new HttpError(409, 'Esse nome de usuário já está em uso');
-  if (await one('SELECT 1 FROM users WHERE lower(email) = $1', [body.email])) throw new HttpError(409, 'Já existe uma conta com esse e-mail');
+  if (await one('SELECT 1 FROM users WHERE email_hash = $1', [emailHash(body.email)])) throw new HttpError(409, 'Já existe uma conta com esse e-mail');
   await assertDeliverableEmail(body.email);
   const hash = await bcrypt.hash(body.password, 10);
+  const bd = birthdateColumns(body.birthdate);
   const user = await one<UserRow>(
-    `INSERT INTO users (username, display_name, password_hash, email, email_verified, birthdate, beta) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING ${USER_COLUMNS}`,
-    [body.username, body.displayName ?? body.username, hash, body.email, !config.emailVerification, body.birthdate, config.betaOpen]);
+    `INSERT INTO users (username, display_name, password_hash, email, email_hash, email_verified, birthdate, birthdate_enc, beta) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING ${USER_COLUMNS}`,
+    [body.username, body.displayName ?? body.username, hash, encryptField(body.email), emailHash(body.email), !config.emailVerification, bd.birthdate, bd.birthdate_enc, config.betaOpen]);
   if (config.emailVerification) await sendCode(user!.id, body.email, user!.display_name);
   res.status(201).json({ token: signToken(user!.id), user: await publicUser(user!) });
 });
@@ -54,7 +56,7 @@ authRouter.post('/auth/login', async (req, res) => {
   rateLimit(key, 10, 15 * 60 * 1000, 'Muitas tentativas de login. Espere 15 minutos e tente de novo.');
   // Log in with the username or the e-mail.
   const user = await one<UserRow & { password_hash: string; banned_at: Date | null; banned_reason: string }>(
-    `SELECT ${USER_COLUMNS}, password_hash, banned_at, banned_reason FROM users WHERE username = $1 OR lower(email) = $1`, [body.username]);
+    `SELECT ${USER_COLUMNS}, password_hash, banned_at, banned_reason FROM users WHERE username = $1 OR email_hash = $2`, [body.username, emailHash(body.username)]);
   if (!user) throw new HttpError(401, 'Usuário ou senha incorretos');
   if (!(await bcrypt.compare(body.password, user.password_hash))) {
     await failedLogin(user.id, req.ip ?? '?');
@@ -78,12 +80,12 @@ authRouter.post('/auth/forgot', async (req, res) => {
   rateLimit(`forgot-ip:${req.ip}`, 10, 60 * 60 * 1000, 'Muitos pedidos. Tente de novo mais tarde.');
   rateLimit(`forgot:${body.username}`, 3, 60 * 60 * 1000, 'Você já pediu códigos demais. Espere um pouco e tente de novo.');
   const user = await one<{ id: string; email: string | null; email_verified: boolean; display_name: string; banned_at: Date | null }>(
-    'SELECT id, email, email_verified, display_name, banned_at FROM users WHERE username = $1 OR lower(email) = $1', [body.username]);
+    'SELECT id, email, email_verified, display_name, banned_at FROM users WHERE username = $1 OR email_hash = $2', [body.username, emailHash(body.username)]);
   if (user?.email && user.email_verified && !user.banned_at) {
     const code = newCode();
     await one('UPDATE users SET reset_code_hash = $2, reset_code_expires = now() + $3::interval, reset_code_tries = 0 WHERE id = $1',
       [user.id, hashCode(code), `${CODE_TTL_MS / 1000} seconds`]);
-    await sendPasswordResetCode(user.email, user.display_name, code).catch((e) => console.error('reset mail failed', e));
+    await sendPasswordResetCode(decryptField(user.email)!, user.display_name, code).catch((e) => console.error('reset mail failed', e));
   }
   res.json({ ok: true });
 });
@@ -97,7 +99,7 @@ authRouter.post('/auth/reset', async (req, res) => {
   rateLimit(`reset-ip:${req.ip}`, 20, 60 * 60 * 1000, 'Muitas tentativas. Tente de novo mais tarde.');
   const bad = new HttpError(400, 'Código inválido ou expirado. Peça um novo.');
   const u = await one<{ id: string; reset_code_hash: string | null; reset_code_expires: Date | null; reset_code_tries: number }>(
-    'SELECT id, reset_code_hash, reset_code_expires, reset_code_tries FROM users WHERE username = $1 OR lower(email) = $1', [body.username]);
+    'SELECT id, reset_code_hash, reset_code_expires, reset_code_tries FROM users WHERE username = $1 OR email_hash = $2', [body.username, emailHash(body.username)]);
   if (!u || !u.reset_code_hash || !u.reset_code_expires || u.reset_code_expires < new Date()) throw bad;
   if (u.reset_code_tries >= 5) throw new HttpError(429, 'Muitas tentativas. Peça um código novo.');
   if (u.reset_code_hash !== hashCode(body.code)) {
@@ -119,7 +121,7 @@ async function failedLogin(userId: string, ip: string) {
   if (!r?.email || r.failed_logins < LOGIN_ALERT_AFTER) return;
   if (r.login_alert_at && r.login_alert_at > new Date(Date.now() - 3600_000)) return;
   await one('UPDATE users SET login_alert_at = now() WHERE id = $1', [userId]);
-  await sendLoginAlert(r.email, r.display_name, { tries: r.failed_logins, ip, when: new Date() }).catch((e) => console.error('login alert failed', e));
+  await sendLoginAlert(decryptField(r.email)!, r.display_name, { tries: r.failed_logins, ip, when: new Date() }).catch((e) => console.error('login alert failed', e));
 }
 
 /* ---------- e-mail verification ---------- */
@@ -146,7 +148,7 @@ authRouter.post('/users/@me/email/resend', requireAuth, async (req, res) => {
   rateLimit(`resend-h:${uid(req)}`, 6, 60 * 60 * 1000, 'Você pediu códigos demais. Tente daqui a uma hora.');
   const u = await one<{ email: string | null; email_verified: boolean; display_name: string }>('SELECT email, email_verified, display_name FROM users WHERE id = $1', [uid(req)]);
   if (!u?.email || u.email_verified) return void res.json({ ok: true });
-  await sendCode(uid(req), u.email, u.display_name);
+  await sendCode(uid(req), decryptField(u.email)!, u.display_name);
   res.json({ ok: true });
 });
 
@@ -157,9 +159,9 @@ authRouter.put('/users/@me/email', requireAuth, async (req, res) => {
   if (!u) throw notFound();
   if (u.email_verified) throw new HttpError(400, 'Seu e-mail já foi confirmado.');
   rateLimit(`email-change:${uid(req)}`, 5, 60 * 60 * 1000);
-  if (await one('SELECT 1 FROM users WHERE lower(email) = $1 AND id <> $2', [body.email, uid(req)])) throw new HttpError(409, 'Já existe uma conta com esse e-mail');
+  if (await one('SELECT 1 FROM users WHERE email_hash = $1 AND id <> $2', [emailHash(body.email), uid(req)])) throw new HttpError(409, 'Já existe uma conta com esse e-mail');
   await assertDeliverableEmail(body.email);
-  await one('UPDATE users SET email = $2 WHERE id = $1', [uid(req), body.email]);
+  await one('UPDATE users SET email = $2, email_hash = $3 WHERE id = $1', [uid(req), encryptField(body.email), emailHash(body.email)]);
   await sendCode(uid(req), body.email, u.display_name);
   res.json({ email: body.email });
 });
@@ -172,11 +174,11 @@ authRouter.post('/users/@me/email/change', requireAuth, async (req, res) => {
   const body = z.object({ email, password: z.string() }).parse(req.body);
   const u = await one<{ password_hash: string; display_name: string; email: string | null }>('SELECT password_hash, display_name, email FROM users WHERE id = $1', [uid(req)]);
   if (!u || !(await bcrypt.compare(body.password, u.password_hash))) throw new HttpError(400, 'Senha incorreta');
-  if (u.email?.toLowerCase() === body.email) throw new HttpError(400, 'Esse já é o seu e-mail.');
+  if (decryptField(u.email)?.toLowerCase() === body.email) throw new HttpError(400, 'Esse já é o seu e-mail.');
   rateLimit(`email-change:${uid(req)}`, 5, 60 * 60 * 1000, 'Você tentou trocar o e-mail muitas vezes. Tente daqui a uma hora.');
-  if (await one('SELECT 1 FROM users WHERE lower(email) = $1 AND id <> $2', [body.email, uid(req)])) throw new HttpError(409, 'Já existe uma conta com esse e-mail');
+  if (await one('SELECT 1 FROM users WHERE email_hash = $1 AND id <> $2', [emailHash(body.email), uid(req)])) throw new HttpError(409, 'Já existe uma conta com esse e-mail');
   await assertDeliverableEmail(body.email);
-  await one('UPDATE users SET pending_email = $2 WHERE id = $1', [uid(req), body.email]);
+  await one('UPDATE users SET pending_email = $2 WHERE id = $1', [uid(req), encryptField(body.email)]);
   await sendCode(uid(req), body.email, u.display_name);
   res.json({ pendingEmail: body.email });
 });
@@ -192,11 +194,12 @@ authRouter.post('/users/@me/email/change/confirm', requireAuth, async (req, res)
     await one('UPDATE users SET email_code_tries = email_code_tries + 1 WHERE id = $1', [uid(req)]);
     throw new HttpError(400, 'Código incorreto');
   }
-  if (await one('SELECT 1 FROM users WHERE lower(email) = $1 AND id <> $2', [u.pending_email, uid(req)])) throw new HttpError(409, 'Já existe uma conta com esse e-mail');
-  await one(`UPDATE users SET email = pending_email, pending_email = NULL, email_verified = true, email_code = NULL, email_code_expires = NULL
-             WHERE id = $1`, [uid(req)]);
+  const pending = decryptField(u.pending_email)!;
+  if (await one('SELECT 1 FROM users WHERE email_hash = $1 AND id <> $2', [emailHash(pending), uid(req)])) throw new HttpError(409, 'Já existe uma conta com esse e-mail');
+  await one(`UPDATE users SET email = pending_email, email_hash = $2, pending_email = NULL, email_verified = true, email_code = NULL, email_code_expires = NULL
+             WHERE id = $1`, [uid(req), emailHash(pending)]);
   markVerified(uid(req));
-  res.json({ email: u.pending_email });
+  res.json({ email: pending });
 });
 
 authRouter.delete('/users/@me/email/change', requireAuth, async (req, res) => {
@@ -223,9 +226,10 @@ authRouter.put('/users/@me/username', requireAuth, async (req, res) => {
 /** Older accounts were created without a birth date; it can be set once. */
 authRouter.put('/users/@me/birthdate', requireAuth, async (req, res) => {
   const body = z.object({ birthdate }).parse(req.body);
-  const u = await one<{ birthdate: Date | null }>('SELECT birthdate FROM users WHERE id = $1', [uid(req)]);
-  if (u?.birthdate) throw new HttpError(400, 'A data de nascimento já foi informada e não pode ser mudada.');
-  await one('UPDATE users SET birthdate = $2 WHERE id = $1', [uid(req), body.birthdate]);
+  const u = await one<{ birthdate: Date | null; birthdate_enc: string | null }>('SELECT birthdate, birthdate_enc FROM users WHERE id = $1', [uid(req)]);
+  if (u?.birthdate || u?.birthdate_enc) throw new HttpError(400, 'A data de nascimento já foi informada e não pode ser mudada.');
+  const bd = birthdateColumns(body.birthdate);
+  await one('UPDATE users SET birthdate = $2, birthdate_enc = $3 WHERE id = $1', [uid(req), bd.birthdate, bd.birthdate_enc]);
   res.json({ birthdate: body.birthdate });
 });
 
@@ -325,13 +329,14 @@ authRouter.get('/users/@me', requireAuth, async (req, res) => {
 
 /** What only you see about your own account. */
 async function privateFields(userId: string) {
-  const x = await one<{ pending_email: string | null; server_order: string[]; widgets: unknown[]; email: string | null; email_verified: boolean; birthdate: Date | null; username_changed_at: Date | null; activity: unknown; muted_until: Date | null }>(
-    'SELECT pending_email, server_order, widgets, email, email_verified, birthdate, username_changed_at, activity, muted_until FROM users WHERE id = $1', [userId]);
+  const x = await one<{ pending_email: string | null; server_order: string[]; widgets: unknown[]; email: string | null; email_verified: boolean; birthdate: Date | null; birthdate_enc: string | null; username_changed_at: Date | null; activity: unknown; muted_until: Date | null }>(
+    'SELECT pending_email, server_order, widgets, email, email_verified, birthdate, birthdate_enc, username_changed_at, activity, muted_until FROM users WHERE id = $1', [userId]);
   const b = await badgesOf(userId);
+  const bdate = x ? readBirthdate(x) : null;
   return {
     serverOrder: x?.server_order ?? [], widgets: x?.widgets ?? [],
-    email: x?.email ?? null, pendingEmail: x?.pending_email ?? null, emailVerified: x?.email_verified ?? true, hasBirthdate: !!x?.birthdate,
-    adult: x?.birthdate ? ageOn(x.birthdate) >= 18 : false,
+    email: decryptField(x?.email ?? null), pendingEmail: decryptField(x?.pending_email ?? null), emailVerified: x?.email_verified ?? true, hasBirthdate: !!bdate,
+    adult: bdate ? ageOn(bdate) >= 18 : false,
     usernameChangedAt: x?.username_changed_at ?? null, activity: x?.activity ?? null,
     badges: b.earned, hiddenBadges: b.hidden,
     mutedUntil: x?.muted_until && x.muted_until > new Date() ? x.muted_until : null,
