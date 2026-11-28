@@ -273,14 +273,16 @@ export async function leaveCall(keepError = false) {
   for (const stop of audioWatchers.values()) stop();
   audioWatchers.clear();
   if (r) setSpeaking(r.localParticipant.identity, false);
-  if (r) await r.disconnect();
-  if (useCall.getState().channelId) {
-    socket?.emit('voice:leave');
-    await api('/voice', { method: 'DELETE' }).catch(() => {});
-  }
+  // Update the screen first: closing the connection or telling the server can take seconds on a slow network.
+  const wasInCall = !!useCall.getState().channelId;
   useWatching.setState({}, true);
   watchApplied.clear();
   useCall.setState((s) => ({ channelId: null, connecting: false, tiles: [], video: false, screen: false, error: keepError ? s.error : null }));
+  if (r) await r.disconnect().catch(() => {});
+  if (wasInCall) {
+    socket?.emit('voice:leave');
+    await api('/voice', { method: 'DELETE' }).catch(() => {});
+  }
 }
 
 async function setMuted(muted: boolean) {
