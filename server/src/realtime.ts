@@ -88,6 +88,8 @@ async function onConnection(socket: Socket) {
   });
 
   socket.on('voice:leave', () => leaveVoice(userId));
+  // Lets the app measure the round trip over the open connection.
+  socket.on('latency', (ack?: () => void) => { if (typeof ack === 'function') ack(); });
 
   socket.on('disconnect', () => {
     const left = (connections.get(userId) ?? 1) - 1;
