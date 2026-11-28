@@ -198,6 +198,12 @@ svg { flex-shrink: 0; }
 .status-menu button { display: flex; gap: 10px; align-items: center; padding: 8px; border-radius: 6px; text-align: left; }
 .status-menu button:hover { background: var(--bg-3); }
 .voice-bar { padding: 10px 10px 8px; border-top: 1px solid var(--border); background: var(--bg-panel); display: flex; flex-direction: column; gap: 8px; }
+.signal-wrap { position: relative; display: inline-flex; }
+.signal-tip { display: none; position: absolute; bottom: 140%; left: 0; z-index: 50; flex-direction: column; gap: 4px; padding: 10px 12px; width: max-content; background: var(--bg-0); border: 1px solid rgba(255,255,255,.1); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.4); color: var(--text, #ddd); }
+.signal-wrap:hover .signal-tip { display: flex; }
+.signal-tip strong { font-size: 16px; }
+.signal-tip strong.ok { color: #3ba55d; } .signal-tip strong.warn { color: #e0a62e; } .signal-tip strong.error { color: #ed4245; }
+.signal-tip small { font-size: 11px; opacity: .7; }
 .voice-bar-top { display: flex; align-items: center; gap: 8px; }
 .voice-bar-info { flex: 1; display: flex; flex-direction: column; min-width: 0; text-align: left; }
 .voice-bar-info:hover small { text-decoration: underline; }

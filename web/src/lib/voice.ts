@@ -257,6 +257,8 @@ export async function joinCall(channelId: string) {
       sendState();
     }
   } catch (err) {
+    // The person left (or switched calls) while connecting: that is not a failure.
+    if (useCall.getState().channelId !== channelId) return;
     useCall.setState({ connecting: false, error: (err as Error).message || 'Falha ao conectar na voz' });
     await leaveCall(true);
   }

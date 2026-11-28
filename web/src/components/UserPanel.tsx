@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { MAX, startPing, usePing } from '../lib/ping';
 import { useClickOutside } from './ContextMenu';
 import { useSpeaking } from '../lib/speaking';
 import { openScreenShare } from './ScreenShareModal';
@@ -111,6 +112,33 @@ export function UserPanel() {
   );
 }
 
+/** Network bars with a hover card: live ping to the server and a small graph of the last minute or so. */
+function SignalBars({ cls }: { cls: string }) {
+  const samples = usePing((s) => s.samples);
+  const ok = samples.filter((v): v is number => v !== null);
+  const last = samples[samples.length - 1];
+  const avg = ok.length ? Math.round(ok.reduce((a, b) => a + b, 0) / ok.length) : null;
+  const max = Math.max(150, ...ok);
+  const W = 200, H = 56;
+  const pts = samples.map((v, i) => ({ x: samples.length > 1 ? (i / (MAX - 1)) * W + (W - ((samples.length - 1) / (MAX - 1)) * W) : W, v }));
+  const line = pts.filter((p) => p.v !== null).map((p) => `${p.x.toFixed(1)},${(H - 4 - ((p.v as number) / max) * (H - 8)).toFixed(1)}`).join(' ');
+  const quality = last == null ? 'error' : last < 120 ? 'ok' : last < 250 ? 'warn' : 'error';
+  return (
+    <span className="signal-wrap">
+      <Signal size={18} className={cls} />
+      <span className="signal-tip">
+        <strong className={quality}>{last == null ? (samples.length ? 'Sem resposta' : 'Medindo…') : `${last} ms`}</strong>
+        <small>Ping até o servidor{avg !== null ? ` · média ${avg} ms` : ''}</small>
+        <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`}>
+          <line x1="0" y1={H - 1} x2={W} y2={H - 1} stroke="currentColor" opacity="0.2" />
+          {line && <polyline points={line} fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />}
+        </svg>
+        <small>Últimos {Math.max(samples.length, 1) * 2} s · escala até {max} ms</small>
+      </span>
+    </span>
+  );
+}
+
 export function VoiceBar() {
   const channelId = useCall((s) => s.channelId);
   const connecting = useCall((s) => s.connecting);
@@ -119,6 +147,8 @@ export function VoiceBar() {
   const screen = useCall((s) => s.screen);
   const soundboard = useSoundboardOpen();
   const servers = useStore((s) => s.servers);
+  const inCall = !!channelId;
+  useEffect(() => (inCall ? startPing() : undefined), [inCall]);
   if (!channelId && !error) return null;
   const channel = findChannel(channelId ?? undefined);
   const server = channel?.serverId ? servers[channel.serverId] : undefined;
@@ -128,7 +158,7 @@ export function VoiceBar() {
   return (
     <div className="voice-bar">
       <div className="voice-bar-top">
-        <Signal size={18} className={error ? 'error' : connecting ? 'warn' : 'ok'} />
+        <SignalBars cls={error ? 'error' : connecting ? 'warn' : 'ok'} />
         <button className="voice-bar-info" onClick={open} title="Abrir chamada">
           <strong className={error ? 'error' : connecting ? 'warn' : 'ok'}>{error ? 'Falha na voz' : connecting ? 'Conectando…' : 'Voz conectada'}</strong>
           <small>{error ?? where}</small>
