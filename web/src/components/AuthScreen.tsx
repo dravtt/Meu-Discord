@@ -84,7 +84,7 @@ export function AuthScreen({ onAuthed }: { onAuthed: () => void }) {
 
 /** Two steps: ask for a code by e-mail, then type the code and a new password. */
 function ForgotPassword({ initial, onBack }: { initial: string; onBack: () => void }) {
-  const [step, setStep] = useState<'ask' | 'reset' | 'done'>('ask');
+  const [step, setStep] = useState<'ask' | 'code' | 'password' | 'done'>('ask');
   const [who, setWho] = useState(initial);
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
@@ -99,7 +99,7 @@ function ForgotPassword({ initial, onBack }: { initial: string; onBack: () => vo
   }
   const ask = () => run(async () => {
     await api('/auth/forgot', { body: { username: who } });
-    setStep('reset');
+    setStep('code');
     setMsg({ ok: true, text: 'Se essa conta existir e tiver e-mail confirmado, o código já está a caminho. Olhe também o spam.' });
   });
 
@@ -108,6 +108,7 @@ function ForgotPassword({ initial, onBack }: { initial: string; onBack: () => vo
       <form className="auth-card" onSubmit={(e) => {
         e.preventDefault();
         if (step === 'ask') { void ask(); return; }
+        if (step === 'code') { void run(async () => { await api('/auth/reset/check', { body: { username: who, code } }); setStep('password'); }); return; }
         if (password !== confirm) { setMsg({ ok: false, text: 'As senhas não são iguais.' }); return; }
         void run(async () => { await api('/auth/reset', { body: { username: who, code, password } }); setStep('done'); });
       }}>
@@ -119,19 +120,21 @@ function ForgotPassword({ initial, onBack }: { initial: string; onBack: () => vo
             <button type="button" className="btn primary block" onClick={onBack}>Ir para o login</button>
           </>
           : <>
-            <p className="muted">{step === 'ask' ? 'Digite seu usuário ou e-mail. Mandamos um código de 6 números para o e-mail da conta.' : 'Digite o código que chegou no e-mail e escolha a nova senha.'}</p>
-            <label>Nome de usuário ou e-mail<input value={who} onChange={(e) => setWho(e.target.value)} required autoFocus={step === 'ask'} autoComplete="username" readOnly={step === 'reset'} /></label>
-            {step === 'reset' && <>
+            <p className="muted">{step === 'ask' ? 'Digite seu usuário ou e-mail. Mandamos um código de 6 números para o e-mail da conta.' : step === 'code' ? 'Digite o código de 6 números que chegou no e-mail.' : 'Código aceito! Agora escolha a nova senha.'}</p>
+            <label>Nome de usuário ou e-mail<input value={who} onChange={(e) => setWho(e.target.value)} required autoFocus={step === 'ask'} autoComplete="username" readOnly={step !== 'ask'} /></label>
+            {step === 'code' && <>
               <label>Código<input className="code-input" value={code} inputMode="numeric" maxLength={6} autoFocus autoComplete="one-time-code" placeholder="000000"
                 onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} /></label>
+            </>}
+            {step === 'password' && <>
               <label>Nova senha<PasswordInput value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} autoComplete="new-password" /></label>
               <label>Confirmar nova senha<PasswordInput value={confirm} onChange={(e) => setConfirm(e.target.value)} required autoComplete="new-password" aria-invalid={!!confirm && confirm !== password} />
                 {!!confirm && confirm !== password && <small className="field-hint bad">As senhas não são iguais.</small>}</label>
             </>}
             {msg && <p className={msg.ok ? 'ok' : 'error'}>{msg.text}</p>}
-            <button className="btn primary block" disabled={busy || (step === 'reset' && code.length !== 6)}>{step === 'ask' ? 'Enviar código' : 'Trocar senha'}</button>
+            <button className="btn primary block" disabled={busy || (step === 'code' && code.length !== 6)}>{step === 'ask' ? 'Enviar código' : step === 'code' ? 'Continuar' : 'Trocar senha'}</button>
             <div className="auth-links">
-              {step === 'reset' && <button type="button" className="link" disabled={busy} onClick={() => void ask()}>Reenviar código</button>}
+              {step === 'code' && <button type="button" className="link" disabled={busy} onClick={() => void ask()}>Reenviar código</button>}
               <button type="button" className="link" onClick={onBack}>Voltar ao login</button>
             </div>
           </>}

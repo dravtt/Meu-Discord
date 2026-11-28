@@ -90,6 +90,25 @@ authRouter.post('/auth/forgot', async (req, res) => {
   res.json({ ok: true });
 });
 
+/** Checks the code (without using it) so the app can then show the new-password screen. */
+authRouter.post('/auth/reset/check', async (req, res) => {
+  const body = z.object({
+    username: z.string().trim().toLowerCase().min(1).max(254),
+    code: z.string().trim().regex(/^\d{6}$/, 'O código tem 6 números'),
+  }).parse(req.body);
+  rateLimit(`reset-ip:${req.ip}`, 20, 60 * 60 * 1000, 'Muitas tentativas. Tente de novo mais tarde.');
+  const bad = new HttpError(400, 'Código inválido ou expirado. Peça um novo.');
+  const u = await one<{ id: string; reset_code_hash: string | null; reset_code_expires: Date | null; reset_code_tries: number }>(
+    'SELECT id, reset_code_hash, reset_code_expires, reset_code_tries FROM users WHERE username = $1 OR email_hash = $2', [body.username, emailHash(body.username)]);
+  if (!u || !u.reset_code_hash || !u.reset_code_expires || u.reset_code_expires < new Date()) throw bad;
+  if (u.reset_code_tries >= 5) throw new HttpError(429, 'Muitas tentativas. Peça um código novo.');
+  if (u.reset_code_hash !== hashCode(body.code)) {
+    await one('UPDATE users SET reset_code_tries = reset_code_tries + 1 WHERE id = $1', [u.id]);
+    throw bad;
+  }
+  res.json({ ok: true });
+});
+
 authRouter.post('/auth/reset', async (req, res) => {
   const body = z.object({
     username: z.string().trim().toLowerCase().min(1).max(254),

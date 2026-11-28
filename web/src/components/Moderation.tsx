@@ -106,15 +106,17 @@ interface Report { id: string; reason: string; details: string; status: string; 
 
 /** Settings > Administração: reports, the spam log of the whole Voka and suspended accounts. */
 export function AdminPanel() {
-  const [tab, setTab] = useState<'reports' | 'spam' | 'banned'>('reports');
+  const [tab, setTab] = useState<'reports' | 'spam' | 'banned' | 'mail'>('reports');
   const [reports, setReports] = useState<Report[] | null>(null);
   const [log, setLog] = useState<LogEntry[] | null>(null);
   const [banned, setBanned] = useState<Account[] | null>(null);
+  const [mail, setMail] = useState<{ smtpConfigured: boolean; from: string; recent: { at: string; ok: boolean; subject: string; error?: string }[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = () => {
     void api<Report[]>('/admin/reports').then(setReports).catch((e) => setError(e.message));
     void api<LogEntry[]>('/admin/spam-log').then(setLog).catch(() => setLog([]));
+    void api<NonNullable<typeof mail>>('/admin/mail-status').then(setMail).catch(() => setMail(null));
     void api<Account[]>('/admin/users/banned').then(setBanned).catch(() => setBanned([]));
   };
   useEffect(load, []);
@@ -137,8 +139,22 @@ export function AdminPanel() {
         <button className={tab === 'reports' ? 'active' : ''} onClick={() => setTab('reports')}>Denúncias{reports?.length ? ` (${reports.length})` : ''}</button>
         <button className={tab === 'spam' ? 'active' : ''} onClick={() => setTab('spam')}>Registro de spam</button>
         <button className={tab === 'banned' ? 'active' : ''} onClick={() => setTab('banned')}>Contas suspensas</button>
+        <button className={tab === 'mail' ? 'active' : ''} onClick={() => setTab('mail')}>E-mails</button>
       </div>
       {error && <p className="error">{error}</p>}
+      {tab === 'mail' && (!mail ? <p className="muted">Carregando…</p> : (
+        <div className="mod-list">
+          <p className={mail.smtpConfigured ? 'ok' : 'error'}>{mail.smtpConfigured ? 'Envio de e-mail configurado.' : 'Envio de e-mail NÃO configurado (SMTP_URL vazio): nenhum e-mail sai.'}</p>
+          <p className="muted small">Remetente: {mail.from}</p>
+          {!mail.recent.length ? <p className="muted">Nenhum e-mail enviado desde a última vez que o servidor ligou.</p> : mail.recent.map((m, i) => (
+            <div key={i} className="report-card">
+              <strong>{m.ok ? '✓ Enviado' : '✗ Falhou'}</strong> <span className="muted small">{dateTime(m.at)}</span>
+              <div className="small">{m.subject}</div>
+              {m.error && <div className="error small">{m.error}</div>}
+            </div>
+          ))}
+        </div>
+      ))}
       {tab === 'reports' && (!reports ? <p className="muted">Carregando…</p> : !reports.length ? <p className="muted">Nenhuma denúncia aberta.</p> : (
         <div className="mod-list">
           {reports.map((r) => (

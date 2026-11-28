@@ -1,3 +1,4 @@
+import { getMailStatus } from '../mail.js';
 import { decryptField } from '../pii.js';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -85,6 +86,11 @@ moderationRouter.get('/servers/:serverId/spam-log', async (req, res) => {
 moderationRouter.get('/admin/spam-log', async (req, res) => {
   await requireAdmin(uid(req));
   res.json(await serializeLog(await query(`${LOG_SELECT} ORDER BY l.created_at DESC LIMIT 200`)));
+});
+
+moderationRouter.get('/admin/mail-status', async (req, res) => {
+  await requireAdmin(uid(req));
+  res.json(getMailStatus());
 });
 
 async function accountInfo(userId: string) {
