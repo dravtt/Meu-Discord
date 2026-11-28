@@ -134,6 +134,7 @@ export function Chat({ channel, isThread, onClose }: { channel: Channel; isThrea
               <input className="search" placeholder="Buscar" value={search} onChange={(e) => setSearch(e.target.value)} />
             </form>
           )}
+          {isThread && has(perms, P.MANAGE_CHANNELS) && <button className="icon-btn danger" title="Apagar tópico" onClick={() => confirmDialog('Apagar tópico', `Apagar o tópico "${channel.name}" e todas as mensagens dele? Isso não pode ser desfeito.`, 'Apagar', async () => { await api(`/channels/${channel.id}`, { method: 'DELETE' }); })}><Trash2 size={20} /></button>}
           {onClose && <button className="icon-btn" title="Fechar" onClick={onClose}><X size={20} /></button>}
         </div>
       </header>

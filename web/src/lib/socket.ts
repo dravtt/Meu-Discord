@@ -103,7 +103,17 @@ export function connectSocket() {
   socket.on('server:delete', ({ id }: { id: string }) => removeServer(id));
   socket.on('server:refresh', ({ serverId }: { serverId: string }) => { void refreshServer(serverId); });
   socket.on('channel:delete', ({ id }: { id: string }) => {
-    set((s) => (s.view.kind === 'server' && s.view.channelId === id ? { view: { kind: 'server', serverId: s.view.serverId } } : {}));
+    set((s) => {
+      const { [id]: _gone, ...threads } = s.threads;
+      const messages = Object.fromEntries(Object.entries(s.messages)
+        .filter(([cid]) => cid !== id)
+        .map(([cid, list]) => [cid, list.some((m) => m.threadId === id) ? list.map((m) => (m.threadId === id ? { ...m, threadId: null } : m)) : list]));
+      return {
+        threads, messages,
+        ...(s.openThreadId === id ? { openThreadId: null } : {}),
+        ...(s.view.kind === 'server' && s.view.channelId === id ? { view: { kind: 'server', serverId: s.view.serverId } } : {}),
+      };
+    });
   });
   socket.on('member:add', (m: Member) => upsertMember(m));
   socket.on('member:update', (m: Member) => {
