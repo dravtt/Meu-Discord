@@ -87,65 +87,41 @@ function run(cmd, args) {
   });
 }
 
-/**
- * Running programs: pid, file name (lowercased) and, on Windows, the full path when readable.
- * `fg` is the pid of the program whose window is in front right now (null when unknown).
- */
+/** Running programs: file name (lowercased), full path when readable and whether the program has a visible window (Windows). */
 async function processes() {
   if (process.platform !== 'win32') {
-    const out = await run('ps', ['-A', '-o', 'pid=,comm=']);
-    const list = out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => {
-      const m = /^(\d+)\s+(.*)$/.exec(l);
-      return m ? { pid: Number(m[1]), name: m[2].split('/').pop().toLowerCase(), path: m[2] } : null;
-    }).filter(Boolean);
-    return { list, fg: null };
+    const out = await run('ps', ['-A', '-o', 'comm=']);
+    return out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((p) => ({ name: p.split('/').pop().toLowerCase(), path: p, window: true }));
   }
-  const script = [
-    '[Console]::OutputEncoding=[Text.Encoding]::UTF8',
-    "Add-Type -Namespace W -Name U -MemberDefinition '[DllImport(\"user32.dll\")] public static extern System.IntPtr GetForegroundWindow(); [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint p);'",
-    '$fg=[uint32]0; $h=[W.U]::GetForegroundWindow(); [void][W.U]::GetWindowThreadProcessId($h,[ref]$fg)',
-    '"FG|" + $fg',
-    'Get-Process | ForEach-Object { "P|" + $_.Id + "|" + $_.ProcessName + ".exe|" + $_.Path }',
-  ].join('; ');
-  const out = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script]);
-  let fg = null;
-  const list = [];
-  for (const l of out.split(/\r?\n/).map((x) => x.trim()).filter(Boolean)) {
-    const parts = l.split('|');
-    if (parts[0] === 'FG') { fg = Number(parts[1]) || null; continue; }
-    if (parts[0] === 'P') list.push({ pid: Number(parts[1]), name: (parts[2] ?? '').toLowerCase(), path: parts[3] || '' });
-  }
-  return { list, fg };
+  const out = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+    '[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Process | ForEach-Object { $_.ProcessName + ".exe|" + $_.Path + "|" + [int]($_.MainWindowHandle -ne 0) }']);
+  return out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => {
+    const [name, p, w] = l.split('|');
+    return { name: name.toLowerCase(), path: p || '', window: w === '1' };
+  });
 }
 
 const pack = (g) => ({ name: g.name, ...(g.steamId ? { steamId: g.steamId } : {}), ...(g.catalogId ? { catalogId: g.catalogId } : {}) });
 
-const GRACE_MS = 10 * 60_000;
-const last = { game: null, at: 0 };
-
 /**
- * Chooses the game to show. Only a game whose window is in FRONT counts as "playing" (so something
- * running in the background, like a wallpaper app, does not). If you alt-tab away, the game stays for
- * 10 minutes while it is still running. With no way to know the front window, any running game counts.
+ * The game being played: a game from the known list, or a Steam/Epic/Riot program that has its own
+ * visible window. Background helpers (wallpaper apps, overlays, launchers) have no window of their own, so they do not count.
  */
-function pickGame(list, fg, now = Date.now(), memory = last) {
-  const games = [];
+function pickGame(list) {
   for (const p of list) {
-    const g = byExe.get(p.name) ?? (p.path ? gameFromPath(p.path) : null);
-    if (g) games.push({ pid: p.pid, game: pack(g) });
+    const g = byExe.get(p.name);
+    if (g) return pack(g);
   }
-  if (fg === null) return games[0]?.game ?? null;
-  const front = games.find((x) => x.pid === fg);
-  if (front) { memory.game = front.game; memory.at = now; return front.game; }
-  if (memory.game && now - memory.at < GRACE_MS && games.some((x) => x.game.name === memory.game.name)) return memory.game;
-  memory.game = null;
+  for (const p of list) {
+    const g = p.window && p.path ? gameFromPath(p.path) : null;
+    if (g) return pack(g);
+  }
   return null;
 }
 
-/** The game being played right now, or null. */
+/** The game open right now, or null. */
 async function runningGame() {
-  const { list, fg } = await processes();
-  return pickGame(list, fg);
+  return pickGame(await processes());
 }
 
 module.exports = { runningGame, gameFromPath, pickGame };
