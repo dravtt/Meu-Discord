@@ -58,6 +58,7 @@ export function AuthScreen({ onAuthed }: { onAuthed: () => void }) {
         {mode === 'register' && <label>Data de nascimento<input type="date" value={birthdate} onChange={(e) => setBirthdate(e.target.value)} required max={new Date().toISOString().slice(0, 10)} /></label>}
         {mode === 'login' && <button type="button" className="link small" style={{ alignSelf: 'flex-start' }} onClick={() => { setMode('forgot'); setError(null); }}>Esqueceu a senha?</button>}
         {error && <p className="error">{error}</p>}
+        {mode === 'register' && <small className="field-hint">Ao continuar, você aceita os <a href="/termos" target="_blank" rel="noreferrer">Termos de Uso</a> e a <a href="/privacidade" target="_blank" rel="noreferrer">Política de Privacidade</a>.</small>}
         <button className="btn primary block" disabled={busy}>{mode === 'login' ? 'Entrar' : 'Continuar'}</button>
         <button type="button" className="link" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setError(null); setConfirm(''); }}>
           {mode === 'login' ? 'Precisa de uma conta? Cadastre-se' : 'Já tem uma conta? Entrar'}

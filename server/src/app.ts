@@ -80,7 +80,7 @@ export function createApp() {
   const webDist = path.resolve(config.webDist);
   if (existsSync(path.join(webDist, 'index.html'))) {
     app.use('/assets', express.static(path.join(webDist, 'assets'), { maxAge: '365d', immutable: true }));
-    app.use(express.static(webDist, { index: false, maxAge: '1h' }));
+    app.use(express.static(webDist, { index: false, maxAge: '1h', extensions: ['html'] }));
     app.get(/^\/(?!api\/|uploads\/|socket\.io\/).*/, (_req, res) => res.sendFile(path.join(webDist, 'index.html')));
   }
   app.use(errorHandler);
