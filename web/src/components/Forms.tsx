@@ -34,6 +34,20 @@ function groupNumber(raw: string) {
   return (neg ? '-' : '') + int + dec;
 }
 
+/** The three companies and the colour that tells them apart on the cards. */
+export const COMPANIES: { name: string; color: string }[] = [
+  { name: 'Auto Control', color: '#3b82f6' },
+  { name: 'Alê Cakes', color: '#ec4899' },
+  { name: 'Nabrasa', color: '#f97316' },
+];
+const plain = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, '').toLowerCase();
+function companyColor(name?: string): string | undefined {
+  if (!name) return undefined;
+  const k = plain(name);
+  return COMPANIES.find((c) => plain(c.name) === k)?.color;
+}
+const coStyle = (name?: string) => { const c = companyColor(name); return c ? ({ '--co': c } as React.CSSProperties) : undefined; };
+
 function when(iso: string) {
   return new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
@@ -43,7 +57,7 @@ function when(iso: string) {
 /** The message with a button that opens a form. */
 export function FormButtonCard({ data }: { data: FormButtonData }) {
   return (
-    <div className="form-card button-card">
+    <div className={`form-card button-card${companyColor(data.company) ? ' has-company' : ''}`} style={coStyle(data.company)}>
       {data.company && <span className="form-company">{data.company}</span>}
       <div className="form-card-head"><ClipboardList size={18} /><strong>{data.name}</strong></div>
       {data.description && <p className="form-card-desc">{data.description}</p>}
@@ -63,7 +77,7 @@ export function FormCardView({ message, canManage }: { message: Message; canMana
     try { await api(`/channels/${message.channelId}/messages/${message.id}/status`, { method: 'POST', body: { status } }); } finally { setBusy(false); }
   };
   return (
-    <div className={`form-card submitted ${data.status}`}>
+    <div className={`form-card submitted ${data.status}${companyColor(data.company) ? ' has-company' : ''}`} style={coStyle(data.company)}>
       <div className="form-card-head">
         <ClipboardList size={18} /><strong>{data.formName}</strong>
         {data.company && <span className="form-company">{data.company}</span>}
@@ -362,7 +376,13 @@ function FormEditor({ server, form, onDone }: { server: Server; form: Form | nul
   return (
     <section>
       <h2>{form ? 'Editar formulário' : 'Novo formulário'}</h2>
-      <label>Empresa (aparece em cima do formulário)<input value={company} maxLength={60} placeholder="Ex.: Auto Control" onChange={(e) => setCompany(e.target.value)} /></label>
+      <label>Empresa (define o nome e a cor da barra lateral)
+        <select value={company} onChange={(e) => setCompany(e.target.value)}>
+          <option value="">Sem empresa</option>
+          {COMPANIES.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+          {company && !COMPANIES.some((c) => c.name === company) && <option value={company}>{company}</option>}
+        </select>
+      </label>
       <label>Tipo
         <select value={kind} onChange={(e) => setKind(e.target.value as FormKind)}>
           <option value="request">Pedido: tem situação (Aberto, Em andamento, Resolvido)</option>
