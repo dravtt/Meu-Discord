@@ -14,7 +14,7 @@ function amountToNumber(s: string): number {
 /** The way the form field wants it: no thousands separator, comma for cents. */
 const formatAmount = (n: number) => n.toFixed(2).replace('.', ',');
 
-const MONEY_ANY = /\d{1,3}(?:[.\s ]\d{3})*,\d{2}|\d+,\d{2}|\d{1,3}(?:,\d{3})*\.\d{2}/;
+const MONEY_ANY = /\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2}|\d{1,3}(?:,\d{3})*\.\d{2}/;
 const iso = (y: number, m: number, d: number) => {
   const date = new Date(Date.UTC(y, m - 1, d));
   return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d ? date.toISOString().slice(0, 10) : undefined;
@@ -56,7 +56,13 @@ export function parseInvoice(raw: string): InvoiceGuess {
 
   const named = /(?:designa[cç][aã]o\s*social|raz[aã]o\s*social|benefici[aá]rio|emitente|fornecedor|nome\s*empresarial)\s*[:\-]?\s*(.{4,60})/i.exec(text);
   if (named) guess.supplier = named[1].replace(/\s+(NIF|N\.I\.F|\d{6,}).*$/i, '').trim();
-  else guess.supplier = lines.find((l) => (l.match(/[A-Za-zÀ-ú]/g)?.length ?? 0) >= 6 && !/\d{4,}/.test(l));
+  else {
+    for (const l of lines) {
+      if (/descri[cç][aã]o|\bqtd\b|quant|pre[cç]o|total|cliente|\brua\b|avenida|morada|telefone/i.test(l)) continue;
+      const head = l.replace(/\s+(fa[ct]*ura|data|vencimento|nif|n[º°o]\.?)\b.*$/i, '').trim();
+      if ((head.match(/[A-Za-zÀ-ú]/g)?.length ?? 0) >= 6 && !/\d{4,}/.test(head)) { guess.supplier = head; break; }
+    }
+  }
 
   const doc = /(?:fa[ct]*ura|\bFT\b|\bFR\b|\bFS\b|\bVD\b|n[º°o]\.?|n[uú]mero)\s*[:\-]?\s*((?:[A-Z]{1,3}\s?)?\d{4}\/\d{1,8}|\d{3,12})/i.exec(text);
   if (doc) guess.documentNumber = doc[1].trim();
