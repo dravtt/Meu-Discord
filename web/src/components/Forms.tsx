@@ -6,7 +6,7 @@ import { readText, shrinkImage } from '../lib/ocr';
 import { parseInvoice, type InvoiceGuess } from '../lib/invoiceParse';
 import { openImageViewer } from './ImageViewer';
 import { findChannel, memberName } from '../lib/store';
-import type { Channel, Form, FormCardData, FormButtonData, FormField, FormFieldType, FormPhoto, FormStatus, Message, Server } from '../lib/types';
+import type { Channel, Form, FormCardData, FormButtonData, FormField, FormFieldType, FormKind, FormPhoto, FormStatus, Message, Server } from '../lib/types';
 import { closeModal, confirmDialog, Dialog, openModal } from './Modal';
 
 const TYPE_LABEL: Record<FormFieldType, string> = {
@@ -44,6 +44,7 @@ function when(iso: string) {
 export function FormButtonCard({ data }: { data: FormButtonData }) {
   return (
     <div className="form-card button-card">
+      {data.company && <span className="form-company">{data.company}</span>}
       <div className="form-card-head"><ClipboardList size={18} /><strong>{data.name}</strong></div>
       {data.description && <p className="form-card-desc">{data.description}</p>}
       <button className="btn primary" onClick={() => openModal(<FillForm formId={data.formId} />)}>{data.buttonLabel}</button>
@@ -56,6 +57,7 @@ export function FormCardView({ message, canManage }: { message: Message; canMana
   const data = message.data as FormCardData;
   const serverId = findChannel(message.channelId)?.serverId;
   const [busy, setBusy] = useState(false);
+  const record = data.kind === 'record';
   const setStatus = async (status: FormStatus) => {
     setBusy(true);
     try { await api(`/channels/${message.channelId}/messages/${message.id}/status`, { method: 'POST', body: { status } }); } finally { setBusy(false); }
@@ -64,7 +66,8 @@ export function FormCardView({ message, canManage }: { message: Message; canMana
     <div className={`form-card submitted ${data.status}`}>
       <div className="form-card-head">
         <ClipboardList size={18} /><strong>{data.formName}</strong>
-        <span className={`form-status ${data.status}`}>{STATUS_LABEL[data.status]}</span>
+        {data.company && <span className="form-company">{data.company}</span>}
+        {!record && <span className={`form-status ${data.status}`}>{STATUS_LABEL[data.status]}</span>}
       </div>
       <dl className="form-answers">
         {data.fields.map((f, i) => (
@@ -81,10 +84,10 @@ export function FormCardView({ message, canManage }: { message: Message; canMana
         ))}
       </dl>
       <div className="form-card-foot">
-        <small>Pedido de {memberName(serverId, message.author)} · {when(message.createdAt)}</small>
-        {data.statusBy && data.statusAt && <small className={`by ${data.status}`}>{data.status === 'done' ? <CheckCircle2 size={13} /> : <Clock size={13} />} {STATUS_LABEL[data.status]} por {data.statusBy.name} · {when(data.statusAt)}</small>}
+        <small>{record ? 'Lançado por' : 'Pedido de'} {memberName(serverId, message.author)} · {when(message.createdAt)}</small>
+        {!record && data.statusBy && data.statusAt && <small className={`by ${data.status}`}>{data.status === 'done' ? <CheckCircle2 size={13} /> : <Clock size={13} />} {STATUS_LABEL[data.status]} por {data.statusBy.name} · {when(data.statusAt)}</small>}
       </div>
-      {canManage && (
+      {canManage && !record && (
         <div className="form-card-actions">
           {data.status === 'open' && <button className="btn small" disabled={busy} onClick={() => setStatus('progress')}><Clock size={14} /> Em andamento</button>}
           {data.status !== 'done' && <button className="btn small primary" disabled={busy} onClick={() => setStatus('done')}><CheckCircle2 size={14} /> Resolvido</button>}
@@ -129,7 +132,12 @@ export function FillForm({ formId }: { formId: string }) {
     const mark = new Set<string>();
     const next: Record<string, Value> = {};
     for (const f of form.fields) {
-      if (f.type === 'items' || f.type === 'photo' || f.type === 'select' || f.type === 'longtext') continue;
+      if (f.type === 'items') {
+        const empty = (values[f.id] as { name: string }[]).every((r) => !r.name.trim());
+        if (g.items?.length && empty) { next[f.id] = g.items; mark.add(f.id); }
+        continue;
+      }
+      if (f.type === 'photo' || f.type === 'select' || f.type === 'longtext') continue;
       if (values[f.id]) continue;
       const l = f.label.toLowerCase();
       let v: string | undefined;
@@ -152,7 +160,7 @@ export function FillForm({ formId }: { formId: string }) {
   };
 
   return (
-    <Dialog title={form.name} footer={<>
+    <Dialog title={form.company ? `${form.company} · ${form.name}` : form.name} footer={<>
       <button className="btn ghost" onClick={closeModal}>Cancelar</button>
       <button className="btn primary" disabled={sending} onClick={submit}><Send size={15} /> Enviar</button>
     </>}>
@@ -245,11 +253,14 @@ export function FormsManager({ server }: { server: Server }) {
       <p className="muted">Crie formulários (pedido de compra, estoque em falta, encomenda…) e coloque um botão em um canal. As respostas chegam como cartões no canal que você escolher.</p>
       <button className="btn primary" onClick={() => setEditing('new')}><Plus size={15} /> Novo formulário</button>
       {forms?.length === 0 && <p className="muted">Nenhum formulário ainda.</p>}
-      {forms?.map((f) => (
+      {[...new Set((forms ?? []).map((f) => f.company))].sort((a, b) => (a || '\uffff').localeCompare(b || '\uffff')).map((co) => (
+        <div key={co}>
+        <h3 className="form-group">{co || 'Sem empresa'}</h3>
+        {forms!.filter((f) => f.company === co).map((f) => (
         <div key={f.id} className="form-list-item">
           <div>
             <strong>{f.name}</strong>
-            <small className="muted">{f.fields.length} campos · respostas em {f.targetChannelId ? `#${nameOf(f.targetChannelId) ?? '?'}` : 'nenhum canal (escolha um)'}</small>
+            <small className="muted">{f.kind === 'record' ? 'Registro (só consulta) · ' : 'Pedido · '}{f.fields.length} campos · respostas em {f.targetChannelId ? `#${nameOf(f.targetChannelId) ?? '?'}` : 'nenhum canal (escolha um)'}</small>
           </div>
           <div className="row gap">
             <button className="btn small" onClick={() => openModal(<PostButton server={server} form={f} />)}>Enviar botão para um canal</button>
@@ -257,6 +268,8 @@ export function FormsManager({ server }: { server: Server }) {
             <button className="btn small" onClick={() => setEditing(f)}>Editar</button>
             <button className="btn small ghost danger" onClick={() => confirmDialog('Excluir formulário', `Excluir "${f.name}"? Os pedidos já enviados continuam nos canais, mas o botão deixa de funcionar.`, 'Excluir', async () => { await api(`/forms/${f.id}`, { method: 'DELETE' }); void reload(); })}>Excluir</button>
           </div>
+        </div>
+        ))}
         </div>
       ))}
     </section>
@@ -321,6 +334,8 @@ function FormEditor({ server, form, onDone }: { server: Server; form: Form | nul
   const [name, setName] = useState(form?.name ?? '');
   const [description, setDescription] = useState(form?.description ?? '');
   const [buttonLabel, setButtonLabel] = useState(form?.buttonLabel ?? 'Preencher');
+  const [kind, setKind] = useState<FormKind>(form?.kind ?? 'request');
+  const [company, setCompany] = useState(form?.company ?? '');
   const [target, setTarget] = useState(form?.targetChannelId ?? '');
   const [fields, setFields] = useState<FormField[]>(form?.fields ?? [{ ...blankField(), label: 'Item', type: 'text', required: true }]);
   const [error, setError] = useState<string | null>(null);
@@ -336,7 +351,7 @@ function FormEditor({ server, form, onDone }: { server: Server; form: Form | nul
     if (fields.some((f) => f.type === 'select' && f.options.length === 0)) return setError('Campos de lista precisam de pelo menos uma opção');
     setSaving(true);
     try {
-      const body = { name, description, buttonLabel, targetChannelId: target, fields };
+      const body = { name, description, buttonLabel, kind, company, targetChannelId: target, fields };
       if (form) await api(`/forms/${form.id}`, { method: 'PUT', body }); else await api(`/servers/${server.id}/forms`, { method: 'POST', body });
       onDone();
     } catch (e) { setError(e instanceof ApiError ? e.message : 'Não foi possível salvar'); } finally { setSaving(false); }
@@ -345,6 +360,13 @@ function FormEditor({ server, form, onDone }: { server: Server; form: Form | nul
   return (
     <section>
       <h2>{form ? 'Editar formulário' : 'Novo formulário'}</h2>
+      <label>Empresa (aparece em cima do formulário)<input value={company} maxLength={60} placeholder="Ex.: Auto Control" onChange={(e) => setCompany(e.target.value)} /></label>
+      <label>Tipo
+        <select value={kind} onChange={(e) => setKind(e.target.value as FormKind)}>
+          <option value="request">Pedido: tem situação (Aberto, Em andamento, Resolvido)</option>
+          <option value="record">Registro: só para consultar, sem situação (ex.: faturas)</option>
+        </select>
+      </label>
       <label>Nome<input value={name} maxLength={80} placeholder="Ex.: Estoque em falta" onChange={(e) => setName(e.target.value)} /></label>
       <label>Descrição (opcional)<input value={description} maxLength={300} placeholder="Ex.: Liste tudo que acabou" onChange={(e) => setDescription(e.target.value)} /></label>
       <label>Texto do botão<input value={buttonLabel} maxLength={40} onChange={(e) => setButtonLabel(e.target.value)} /></label>

@@ -28,6 +28,8 @@ const formSchema = z.object({
   name: z.string().trim().min(1).max(80),
   description: z.string().trim().max(300).default(''),
   buttonLabel: z.string().trim().min(1).max(40).default('Preencher'),
+  kind: z.enum(['request', 'record']).default('request'),
+  company: z.string().trim().max(60).default(''),
   fields: z.array(fieldSchema).min(1).max(15),
   targetChannelId: z.string().uuid().nullable().default(null),
 });
@@ -35,7 +37,7 @@ type Field = z.infer<typeof fieldSchema>;
 
 const serialize = (r: any) => ({
   id: r.id, serverId: r.server_id, name: r.name, description: r.description, buttonLabel: r.button_label,
-  fields: r.fields, targetChannelId: r.target_channel_id,
+  kind: r.kind, company: r.company, fields: r.fields, targetChannelId: r.target_channel_id,
 });
 
 async function assertTarget(serverId: string, channelId: string | null) {
@@ -63,9 +65,9 @@ formsRouter.post('/servers/:serverId/forms', async (req, res) => {
   if ((await one<{ n: number }>('SELECT count(*)::int AS n FROM forms WHERE server_id = $1', [serverId]))!.n >= 50) throw badRequest('Limite de 50 formulários por servidor');
   await assertTarget(serverId, body.targetChannelId);
   const row = await one(
-    `INSERT INTO forms (server_id, name, description, button_label, fields, target_channel_id, created_by)
-     VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7) RETURNING *`,
-    [serverId, body.name, body.description, body.buttonLabel, JSON.stringify(body.fields), body.targetChannelId, uid(req)]);
+    `INSERT INTO forms (server_id, name, description, button_label, fields, target_channel_id, created_by, kind, company)
+     VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9) RETURNING *`,
+    [serverId, body.name, body.description, body.buttonLabel, JSON.stringify(body.fields), body.targetChannelId, uid(req), body.kind, body.company]);
   res.status(201).json(serialize(row));
 });
 
@@ -75,8 +77,8 @@ formsRouter.put('/forms/:formId', async (req, res) => {
   const body = formSchema.parse(req.body);
   await assertTarget(form.server_id, body.targetChannelId);
   const row = await one(
-    `UPDATE forms SET name = $2, description = $3, button_label = $4, fields = $5::jsonb, target_channel_id = $6 WHERE id = $1 RETURNING *`,
-    [form.id, body.name, body.description, body.buttonLabel, JSON.stringify(body.fields), body.targetChannelId]);
+    `UPDATE forms SET name = $2, description = $3, button_label = $4, fields = $5::jsonb, target_channel_id = $6, kind = $7, company = $8 WHERE id = $1 RETURNING *`,
+    [form.id, body.name, body.description, body.buttonLabel, JSON.stringify(body.fields), body.targetChannelId, body.kind, body.company]);
   res.json(serialize(row));
 });
 
@@ -101,7 +103,7 @@ formsRouter.post('/forms/:formId/post', async (req, res) => {
   const { channelId } = z.object({ channelId: z.string().uuid() }).parse(req.body);
   const { channel } = await requireChannel(channelId, uid(req), P.SEND_MESSAGES);
   if (channel.server_id !== form.server_id || (channel.type !== 'text' && channel.type !== 'thread')) throw badRequest('Escolha um canal de texto deste servidor');
-  const data = { type: 'form_button', formId: form.id, name: form.name, description: form.description, buttonLabel: form.button_label };
+  const data = { type: 'form_button', formId: form.id, name: form.name, description: form.description, buttonLabel: form.button_label, company: form.company, kind: form.kind };
   const m = await one<{ id: string; created_at: string }>(
     'INSERT INTO messages (channel_id, author_id, content, data) VALUES ($1, $2, $3, $4::jsonb) RETURNING id, created_at',
     [channel.id, uid(req), form.name, JSON.stringify(data)]);
@@ -158,7 +160,7 @@ formsRouter.post('/forms/:formId/submit', async (req, res) => {
     if (value !== null) answers.push({ label: f.label, type: f.type, value });
   }
   const channel = await getChannel(form.target_channel_id);
-  const data = { type: 'form_card', formId: form.id, formName: form.name, status: 'open', fields: answers, statusBy: null, statusAt: null };
+  const data = { type: 'form_card', formId: form.id, formName: form.name, company: form.company, kind: form.kind, status: 'open', fields: answers, statusBy: null, statusAt: null };
   const m = await one<{ id: string; created_at: string }>(
     'INSERT INTO messages (channel_id, author_id, content, data) VALUES ($1, $2, $3, $4::jsonb) RETURNING id, created_at',
     [channel.id, uid(req), form.name, JSON.stringify(data)]);
@@ -173,6 +175,7 @@ formsRouter.post('/channels/:channelId/messages/:messageId/status', async (req, 
   const { status } = z.object({ status: z.enum(['open', 'progress', 'done']) }).parse(req.body);
   const message = await one('SELECT * FROM messages WHERE id = $1 AND channel_id = $2', [req.params.messageId, channel.id]);
   if (!message || message.data?.type !== 'form_card') throw notFound('Pedido não encontrado');
+  if (message.data.kind === 'record') throw badRequest('Este tipo de formulário é só para consulta e não tem situação');
   const who = await getPublicUser(uid(req));
   const data = { ...message.data, status, statusBy: status === 'open' ? null : { id: uid(req), name: who?.displayName ?? '' }, statusAt: status === 'open' ? null : new Date().toISOString() };
   await query('UPDATE messages SET data = $2::jsonb WHERE id = $1', [message.id, JSON.stringify(data)]);
@@ -208,9 +211,12 @@ formsRouter.get('/forms/:formId/export', async (req, res) => {
 
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Respostas');
+  const isRecord = form.kind === 'record';
   const columns: Partial<ExcelJS.Column>[] = [
-    { header: 'Data', width: 12 }, { header: 'Hora', width: 8 }, { header: 'Pedido por', width: 18 }, { header: 'Situação', width: 14 }, { header: 'Resolvido por', width: 18 },
+    { header: 'Data', width: 12 }, { header: 'Hora', width: 8 }, { header: isRecord ? 'Lançado por' : 'Pedido por', width: 18 },
+    ...(isRecord ? [] : [{ header: 'Situação', width: 14 }, { header: 'Resolvido por', width: 18 }]),
   ];
+  const lead = columns.length; // columns before the form fields
   for (const f of fields) {
     if (f.type === 'photo') columns.push({ header: f.label, width: 14 }, { header: `${f.label} (link)`, width: 14 });
     else columns.push({ header: f.label, width: f.type === 'longtext' || f.type === 'items' ? 40 : f.type === 'number' || f.type === 'date' ? 14 : 24 });
@@ -225,7 +231,7 @@ formsRouter.get('/forms/:formId/export', async (req, res) => {
     n++;
     const d = new Date(r.created_at);
     const brt = new Date(d.getTime() - 3 * 3600_000); // Brasília time, written as if it were UTC so Excel shows it as is
-    const cells: unknown[] = [new Date(Date.UTC(brt.getUTCFullYear(), brt.getUTCMonth(), brt.getUTCDate())), d.toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' }), r.display_name, STATUS_PT[r.data.status] ?? '', r.data.statusBy?.name ?? ''];
+    const cells: unknown[] = [new Date(Date.UTC(brt.getUTCFullYear(), brt.getUTCMonth(), brt.getUTCDate())), d.toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' }), r.display_name, ...(isRecord ? [] : [STATUS_PT[r.data.status] ?? '', r.data.statusBy?.name ?? ''])];
     const photos: { col: number; thumb: string }[] = [];
     for (const f of fields) {
       const a = (r.data.fields as any[]).find((x) => x.label === f.label);
@@ -241,7 +247,7 @@ formsRouter.get('/forms/:formId/export', async (req, res) => {
     row.getCell(1).numFmt = 'dd/mm/yyyy';
     row.alignment = { vertical: 'top', wrapText: true };
     fields.forEach((f, i) => {
-      const cell = row.getCell(6 + i + fields.slice(0, i).filter((x) => x.type === 'photo').length);
+      const cell = row.getCell(lead + 1 + i + fields.slice(0, i).filter((x) => x.type === 'photo').length);
       if (f.type === 'date') cell.numFmt = 'dd/mm/yyyy';
       if (f.type === 'number') cell.numFmt = /kz|kwanza/i.test(f.label) ? '#,##0.00 "Kz"' : '#,##0.00';
     });

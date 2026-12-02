@@ -2,7 +2,7 @@
  * Picks the useful numbers out of the text read from a photo of an invoice (Angola: Kwanza, NIF of 10 digits).
  * Everything here is a suggestion: the person always checks it before sending.
  */
-export interface InvoiceGuess { amount?: string; dueDate?: string; nif?: string; supplier?: string; documentNumber?: string }
+export interface InvoiceGuess { amount?: string; dueDate?: string; nif?: string; supplier?: string; documentNumber?: string; items?: { name: string; qty: string }[] }
 
 /** "1 250 000,00", "1.250.000,00" or "1,250,000.00" -> number of the value written. */
 const MONEY = /(?<![\d.,])(\d{1,3}(?:[.\s ]\d{3})*,\d{2}|\d{1,3}(?:,\d{3})*\.\d{2}|\d+,\d{2})(?![\d])/g;
@@ -14,6 +14,7 @@ function amountToNumber(s: string): number {
 /** The way the form field wants it: no thousands separator, comma for cents. */
 const formatAmount = (n: number) => n.toFixed(2).replace('.', ',');
 
+const MONEY_ANY = /\d{1,3}(?:[.\s ]\d{3})*,\d{2}|\d+,\d{2}|\d{1,3}(?:,\d{3})*\.\d{2}/;
 const iso = (y: number, m: number, d: number) => {
   const date = new Date(Date.UTC(y, m - 1, d));
   return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d ? date.toISOString().slice(0, 10) : undefined;
@@ -59,5 +60,30 @@ export function parseInvoice(raw: string): InvoiceGuess {
 
   const doc = /(?:fa[ct]*ura|\bFT\b|\bFR\b|\bFS\b|\bVD\b|n[º°o]\.?|n[uú]mero)\s*[:\-]?\s*((?:[A-Z]{1,3}\s?)?\d{4}\/\d{1,8}|\d{3,12})/i.exec(text);
   if (doc) guess.documentNumber = doc[1].trim();
+
+  const items = guessItems(lines);
+  if (items.length) guess.items = items;
   return guess;
+}
+
+/**
+ * Item lines of the invoice table: "Descrição  2  1 500,00  3 000,00".
+ * A line counts when it starts with a description, has a small quantity and ends with money values.
+ * It is the weakest guess of all, so the person always checks the list.
+ */
+function guessItems(lines: string[]): { name: string; qty: string }[] {
+  const items: { name: string; qty: string }[] = [];
+  for (const line of lines) {
+    if (/total|subtotal|desconto|\biva\b|imposto|troco|entregue|recebido|n[uú]mero|data|nif|contribuinte|morada|telefone|descri[cç][aã]o\s+qt/i.test(line)) continue;
+    const first = line.search(MONEY_ANY);
+    if (first <= 0) continue;
+    const head = line.slice(0, first).trim();
+    const m = /^(?:\d{1,3}\s+)?(.*?[A-Za-zÀ-ú].*?)\s+(\d{1,4}(?:[.,]\d{1,3})?)\s*(?:un|unid|kg|cx|pc|pcs|l)?\.?$/i.exec(head);
+    if (!m) continue;
+    const name = m[1].replace(/[|_]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (name.length < 3 || (name.match(/[A-Za-zÀ-ú]/g)?.length ?? 0) < 3) continue;
+    items.push({ name: name.slice(0, 100), qty: m[2].replace('.', ',') });
+    if (items.length >= 30) break;
+  }
+  return items;
 }

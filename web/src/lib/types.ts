@@ -139,11 +139,12 @@ export interface Message {
 export type FormFieldType = 'text' | 'longtext' | 'number' | 'date' | 'select' | 'items' | 'photo' | 'nif';
 export type FormPhoto = { url: string; thumb: string };
 export interface FormField { id: string; label: string; type: FormFieldType; required: boolean; options: string[] }
-export interface Form { id: string; serverId: string; name: string; description: string; buttonLabel: string; fields: FormField[]; targetChannelId: string | null }
-export interface FormButtonData { type: 'form_button'; formId: string; name: string; description: string; buttonLabel: string }
+export type FormKind = 'request' | 'record';
+export interface Form { id: string; serverId: string; name: string; description: string; buttonLabel: string; kind: FormKind; company: string; fields: FormField[]; targetChannelId: string | null }
+export interface FormButtonData { type: 'form_button'; formId: string; name: string; description: string; buttonLabel: string; company?: string; kind?: FormKind }
 export type FormStatus = 'open' | 'progress' | 'done';
 export interface FormCardData {
-  type: 'form_card'; formId: string; formName: string; status: FormStatus;
+  type: 'form_card'; formId: string; formName: string; company?: string; kind?: FormKind; status: FormStatus;
   fields: { label: string; type: FormFieldType; value: string | { name: string; qty: string }[] | FormPhoto }[];
   statusBy: { id: string; name: string } | null; statusAt: string | null;
 }

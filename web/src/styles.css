@@ -1115,3 +1115,6 @@ label.check input { width: auto; }
 .file-btn { cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
 label.suggested input, label.suggested select { border-color: #e0a62e; }
 .sug { color: #e0a62e; font-style: normal; font-size: 11px; text-transform: none; font-weight: 600; }
+.form-company { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; padding: 2px 8px; border-radius: 10px; background: color-mix(in srgb, var(--accent, #8b5cf6) 22%, transparent); color: var(--text, #fff); }
+.button-card > .form-company { align-self: flex-start; margin-bottom: 6px; display: inline-block; }
+h3.form-group { margin: 18px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; opacity: .8; }

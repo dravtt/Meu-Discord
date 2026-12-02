@@ -777,6 +777,27 @@ describe('forms', () => {
     expect(wb2.getWorksheet('Respostas')!.rowCount).toBe(1);
     ownerSocket.close(); staffSocket.close();
   });
+
+  it('record forms carry the company, have no status and export without status columns', async () => {
+    const owner = await register('formregistro');
+    const srv = (await api().post('/api/servers').set(auth(owner)).send({ name: 'Empresa' }).expect(201)).body;
+    const inbox = (await api().post(`/api/servers/${srv.id}/channels`).set(auth(owner)).send({ name: 'faturas' }).expect(201)).body;
+    const form = (await api().post(`/api/servers/${srv.id}/forms`).set(auth(owner)).send({
+      name: 'Fatura', kind: 'record', company: 'Auto Control', targetChannelId: inbox.id,
+      fields: [{ id: 'f1', label: 'Fornecedor', type: 'text', required: true }, { id: 'f2', label: 'Itens', type: 'items' }],
+    }).expect(201)).body;
+    expect(form.kind).toBe('record'); expect(form.company).toBe('Auto Control');
+    await api().post(`/api/forms/${form.id}/submit`).set(auth(owner)).send({ values: { [form.fields[0].id]: 'Loja X', [form.fields[1].id]: [{ name: 'Filtro', qty: '2' }] } }).expect(201);
+    const msgs = (await api().get(`/api/channels/${inbox.id}/messages`).set(auth(owner)).expect(200)).body;
+    const card = (Array.isArray(msgs) ? msgs : msgs.messages).find((m: any) => m.data?.type === 'form_card');
+    expect(card.data.kind).toBe('record'); expect(card.data.company).toBe('Auto Control');
+    await api().post(`/api/channels/${inbox.id}/messages/${card.id}/status`).set(auth(owner)).send({ status: 'done' }).expect(400);
+    const xlsx = await api().get(`/api/forms/${form.id}/export`).set(auth(owner)).buffer(true).parse((r, cb) => { const c: Buffer[] = []; r.on('data', (d: Buffer) => c.push(d)); r.on('end', () => cb(null, Buffer.concat(c))); }).expect(200);
+    const ExcelJS = (await import('exceljs')).default;
+    const wb = new ExcelJS.Workbook(); await wb.xlsx.load(xlsx.body);
+    const header = wb.getWorksheet('Respostas')!.getRow(1).values as unknown[];
+    expect(header).not.toContain('Situação'); expect(header).toContain('Fornecedor');
+  });
 });
 
 const voiceIdOf = (srv: any) => srv.channels.find((c: any) => c.type === 'voice').id;
