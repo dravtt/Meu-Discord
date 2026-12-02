@@ -16,7 +16,7 @@ import { getPublicUser, loadMessage } from '../serializers.js';
 export const formsRouter = Router();
 formsRouter.use(requireAuth);
 
-const FIELD_TYPES = ['text', 'longtext', 'number', 'date', 'select', 'items', 'photo'] as const;
+const FIELD_TYPES = ['text', 'longtext', 'number', 'date', 'select', 'items', 'photo', 'nif'] as const;
 const fieldSchema = z.object({
   id: z.string().regex(/^[a-z0-9]{1,20}$/),
   label: z.string().trim().min(1).max(80),
@@ -134,7 +134,12 @@ function cleanValue(field: Field, raw: unknown): string | { name: string; qty: s
   const v = String(raw).trim();
   if (field.type === 'text' && v.length > 500) throw badRequest(`"${field.label}" está muito longo`);
   if (field.type === 'longtext' && v.length > 2000) throw badRequest(`"${field.label}" está muito longo`);
-  if (field.type === 'number' && !/^-?(\d{1,3}(\.\d{3})+|\d+)([.,]\d+)?$/.test(v)) throw badRequest(`"${field.label}" precisa ser um número`);
+  if (field.type === 'nif') {
+    const digits = v.replace(/\D/g, '');
+    if (!/^\d{10}$/.test(digits)) throw badRequest(`"${field.label}" precisa ter 10 dígitos`);
+    return digits;
+  }
+  if (field.type === 'number' && !/^-?(\d{1,3}([.\s\u00a0]\d{3})+|\d+)([.,]\d+)?$/.test(v)) throw badRequest(`"${field.label}" precisa ser um número`);
   if (field.type === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw badRequest(`"${field.label}" precisa ser uma data`);
   if (field.type === 'select' && !field.options.includes(v)) throw badRequest(`Escolha uma opção em "${field.label}"`);
   return v;
@@ -181,7 +186,7 @@ formsRouter.post('/channels/:channelId/messages/:messageId/status', async (req, 
 
 /** "1.250,90", "1250,90" or "1250.90" as a number (null when it is not one). */
 function toNumber(v: string): number | null {
-  const t = v.replace(/\s/g, '');
+  const t = v.replace(/[\s\u00a0]/g, '');
   const n = Number(t.includes(',') || /^-?\d{1,3}(\.\d{3})+$/.test(t) ? t.replace(/\./g, '').replace(',', '.') : t);
   return Number.isFinite(n) ? n : null;
 }
@@ -238,7 +243,7 @@ formsRouter.get('/forms/:formId/export', async (req, res) => {
     fields.forEach((f, i) => {
       const cell = row.getCell(6 + i + fields.slice(0, i).filter((x) => x.type === 'photo').length);
       if (f.type === 'date') cell.numFmt = 'dd/mm/yyyy';
-      if (f.type === 'number') cell.numFmt = '#,##0.00';
+      if (f.type === 'number') cell.numFmt = /kz|kwanza/i.test(f.label) ? '#,##0.00 "Kz"' : '#,##0.00';
     });
     for (const p of photos) {
       const file = path.join(path.resolve(config.uploadDir), path.basename(p.thumb));

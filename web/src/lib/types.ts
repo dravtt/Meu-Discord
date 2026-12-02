@@ -136,7 +136,7 @@ export interface Message {
   pending?: boolean;
 }
 
-export type FormFieldType = 'text' | 'longtext' | 'number' | 'date' | 'select' | 'items' | 'photo';
+export type FormFieldType = 'text' | 'longtext' | 'number' | 'date' | 'select' | 'items' | 'photo' | 'nif';
 export type FormPhoto = { url: string; thumb: string };
 export interface FormField { id: string; label: string; type: FormFieldType; required: boolean; options: string[] }
 export interface Form { id: string; serverId: string; name: string; description: string; buttonLabel: string; fields: FormField[]; targetChannelId: string | null }

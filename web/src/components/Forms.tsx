@@ -10,9 +10,16 @@ import type { Channel, Form, FormCardData, FormButtonData, FormField, FormFieldT
 import { closeModal, confirmDialog, Dialog, openModal } from './Modal';
 
 const TYPE_LABEL: Record<FormFieldType, string> = {
-  text: 'Texto curto', longtext: 'Texto longo', number: 'Número', date: 'Data', select: 'Lista de opções', items: 'Lista de itens e quantidades', photo: 'Foto (com leitura automática)',
+  text: 'Texto curto', longtext: 'Texto longo', number: 'Número', date: 'Data', select: 'Lista de opções', items: 'Lista de itens e quantidades', photo: 'Foto (com leitura automática)', nif: 'NIF (10 dígitos)',
 };
 const STATUS_LABEL: Record<FormStatus, string> = { open: 'Aberto', progress: 'Em andamento', done: 'Resolvido' };
+
+/** "1250000,5" -> "1 250 000,50" (Angola style: spaces between thousands, comma for cents). */
+function money(v: string) {
+  const t = v.replace(/[\s\u00a0]/g, '');
+  const n = Number(t.includes(',') || /^-?\d{1,3}(\.\d{3})+$/.test(t) ? t.replace(/\./g, '').replace(',', '.') : t);
+  return Number.isFinite(n) ? n.toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : v;
+}
 
 function when(iso: string) {
   return new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -55,7 +62,7 @@ export function FormCardView({ message, canManage }: { message: Message; canMana
                 ? <img className="form-photo" src={assetUrl((f.value as FormPhoto).thumb)} alt={f.label} onClick={() => openImageViewer(assetUrl((f.value as FormPhoto).url), `${f.label}.jpg`)} />
                 : Array.isArray(f.value)
                 ? <ul>{f.value.map((r, j) => <li key={j}><span>{r.name}</span>{r.qty && <b>{r.qty}</b>}</li>)}</ul>
-                : f.type === 'date' ? new Date(`${f.value as string}T12:00:00`).toLocaleDateString('pt-BR') : (f.value as string)}
+                : f.type === 'date' ? new Date(`${f.value as string}T12:00:00`).toLocaleDateString('pt-BR') : f.type === 'number' ? money(f.value as string) : (f.value as string)}
             </dd>
           </div>
         ))}
@@ -115,9 +122,9 @@ export function FillForm({ formId }: { formId: string }) {
       let v: string | undefined;
       if (f.type === 'number' && /valor|total|quantia|pre[cç]o/.test(l)) v = g.amount;
       else if (f.type === 'date' && /venc|pagamento|data/.test(l)) v = g.dueDate;
-      else if (f.type === 'text' && /cnpj|cpf|documento/.test(l)) v = g.cnpj;
+      else if (f.type === 'nif') v = g.nif;
       else if (f.type === 'text' && /fornecedor|empresa|emitente|benefici|nome/.test(l)) v = g.supplier;
-      else if (f.type === 'text' && /n[uú]mero|nota|nf|fatura/.test(l)) v = g.documentNumber;
+      else if (f.type === 'text' && /n[uú]mero|nota|nf|fatura|factura/.test(l)) v = g.documentNumber;
       if (v) { next[f.id] = v; mark.add(f.id); }
     }
     setValues((s) => ({ ...s, ...next }));
@@ -141,6 +148,7 @@ export function FillForm({ formId }: { formId: string }) {
         <label key={f.id} className={suggested.has(f.id) ? 'suggested' : ''}><span>{f.label}{f.required && <span className="req"> *</span>}{suggested.has(f.id) && <em className="sug"> sugerido pela foto, confira</em>}</span>
           {f.type === 'text' && <input value={values[f.id] as string} maxLength={500} onChange={(e) => set1(f.id, e.target.value)} />}
           {f.type === 'longtext' && <textarea rows={3} value={values[f.id] as string} maxLength={2000} onChange={(e) => set1(f.id, e.target.value)} />}
+          {f.type === 'nif' && <input inputMode="numeric" maxLength={10} placeholder="10 dígitos" value={values[f.id] as string} onChange={(e) => set1(f.id, e.target.value.replace(/\D/g, '').slice(0, 10))} />}
           {f.type === 'number' && <input inputMode="decimal" value={values[f.id] as string} onChange={(e) => set1(f.id, e.target.value)} />}
           {f.type === 'date' && <input type="date" value={values[f.id] as string} onChange={(e) => set1(f.id, e.target.value)} />}
           {f.type === 'select' && (

@@ -715,7 +715,8 @@ describe('forms', () => {
         { id: 'itens', label: 'Itens', type: 'items', required: true },
         { id: 'obs', label: 'Observação', type: 'longtext', required: false },
         { id: 'foto', label: 'Foto', type: 'photo', required: false },
-        { id: 'qtd', label: 'Valor', type: 'number', required: false },
+        { id: 'qtd', label: 'Valor (Kz)', type: 'number', required: false },
+        { id: 'nif', label: 'NIF', type: 'nif', required: false },
       ],
     };
     await api().post(`/api/servers/${srv.id}/forms`).set(auth(staff)).send(form).expect(403);
@@ -736,15 +737,17 @@ describe('forms', () => {
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
     const up = (await api().post('/api/uploads/image').set(auth(staff)).attach('file', png, { filename: 'f.png', contentType: 'image/png' }).expect(201)).body.url;
     await api().post(`/api/forms/${created.id}/submit`).set(auth(staff)).send({ values: { setor: 'Cozinha', itens: [{ name: 'Sal', qty: '2 kg' }], foto: { url: 'https://evil.example/x.png' } } }).expect(400);
+    await api().post(`/api/forms/${created.id}/submit`).set(auth(staff)).send({ values: { setor: 'Cozinha', itens: [{ name: 'Sal', qty: '2 kg' }], nif: '123' } }).expect(400);
     const arrived = nextEvent(ownerSocket, 'message:create');
-    await api().post(`/api/forms/${created.id}/submit`).set(auth(staff)).send({ values: { setor: 'Cozinha', itens: [{ name: 'Sal', qty: '2 kg' }, { name: '', qty: '' }], obs: '', foto: { url: up, thumb: up }, qtd: '1.250,90' } }).expect(201);
+    await api().post(`/api/forms/${created.id}/submit`).set(auth(staff)).send({ values: { setor: 'Cozinha', itens: [{ name: 'Sal', qty: '2 kg' }, { name: '', qty: '' }], obs: '', foto: { url: up, thumb: up }, qtd: '1 250 000,90', nif: '5417 123456' } }).expect(201);
     const card = await arrived;
     expect(card.data).toMatchObject({ type: 'form_card', status: 'open', formName: 'Estoque em falta' });
     expect(card.data.fields).toEqual([
       { label: 'Setor', type: 'select', value: 'Cozinha' },
       { label: 'Itens', type: 'items', value: [{ name: 'Sal', qty: '2 kg' }] },
       { label: 'Foto', type: 'photo', value: { url: up, thumb: up } },
-      { label: 'Valor', type: 'number', value: '1.250,90' },
+      { label: 'Valor (Kz)', type: 'number', value: '1 250 000,90' },
+      { label: 'NIF', type: 'nif', value: '5417123456' },
     ]);
     expect(card.author.id).toBe(staff.id);
 
@@ -760,11 +763,12 @@ describe('forms', () => {
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(xlsx.body);
     const ws = wb.getWorksheet('Respostas')!;
-    expect((ws.getRow(1).values as any[]).slice(1)).toEqual(['Data', 'Hora', 'Pedido por', 'Situação', 'Resolvido por', 'Setor', 'Itens', 'Observação', 'Foto', 'Foto (link)', 'Valor']);
+    expect((ws.getRow(1).values as any[]).slice(1)).toEqual(['Data', 'Hora', 'Pedido por', 'Situação', 'Resolvido por', 'Setor', 'Itens', 'Observação', 'Foto', 'Foto (link)', 'Valor (Kz)', 'NIF']);
     expect(ws.getRow(2).getCell(4).value).toBe('Resolvido');
     expect(ws.getRow(2).getCell(6).value).toBe('Cozinha');
     expect(ws.getRow(2).getCell(7).value).toBe('Sal (2 kg)');
-    expect(ws.getRow(2).getCell(11).value).toBe(1250.9);
+    expect(ws.getRow(2).getCell(11).value).toBe(1250000.9);
+    expect(ws.getRow(2).getCell(12).value).toBe('5417123456');
     expect((ws.getRow(2).getCell(10).value as any).hyperlink).toContain(up);
     expect(ws.getImages().length).toBe(1);
     await api().get(`/api/forms/${created.id}/export`).set(auth(staff)).expect(403);
