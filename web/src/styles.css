@@ -1109,3 +1109,9 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 4px; background: v
 label.check { flex-direction: row; align-items: center; gap: 6px; margin: 0; text-transform: none; font-weight: 400; }
 label.check input { width: auto; }
 @media (max-width: 600px) { .form-answers { grid-template-columns: 1fr; } }
+
+.form-photo { max-width: 160px; max-height: 160px; border-radius: 6px; border: 1px solid var(--border); cursor: zoom-in; display: block; }
+.photo-field { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; text-transform: none; font-weight: 400; letter-spacing: 0; }
+.file-btn { cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+label.suggested input, label.suggested select { border-color: #e0a62e; }
+.sug { color: #e0a62e; font-style: normal; font-size: 11px; text-transform: none; font-weight: 600; }

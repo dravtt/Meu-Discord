@@ -1,12 +1,16 @@
-import { ArrowDown, ArrowUp, CheckCircle2, ClipboardList, Clock, Download, Plus, RotateCcw, Trash2, Send } from 'lucide-react';
+import { ArrowDown, ArrowUp, Camera, CheckCircle2, ClipboardList, Clock, Download, Plus, RotateCcw, Trash2, Send } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { api, ApiError, API_BASE, getToken } from '../lib/api';
+import { api, ApiError, API_BASE, assetUrl, getToken } from '../lib/api';
+import { uploadImage } from '../lib/upload';
+import { readText, shrinkImage } from '../lib/ocr';
+import { parseInvoice, type InvoiceGuess } from '../lib/invoiceParse';
+import { openImageViewer } from './ImageViewer';
 import { findChannel, memberName } from '../lib/store';
-import type { Channel, Form, FormCardData, FormButtonData, FormField, FormFieldType, FormStatus, Message, Server } from '../lib/types';
+import type { Channel, Form, FormCardData, FormButtonData, FormField, FormFieldType, FormPhoto, FormStatus, Message, Server } from '../lib/types';
 import { closeModal, confirmDialog, Dialog, openModal } from './Modal';
 
 const TYPE_LABEL: Record<FormFieldType, string> = {
-  text: 'Texto curto', longtext: 'Texto longo', number: 'Número', date: 'Data', select: 'Lista de opções', items: 'Lista de itens e quantidades',
+  text: 'Texto curto', longtext: 'Texto longo', number: 'Número', date: 'Data', select: 'Lista de opções', items: 'Lista de itens e quantidades', photo: 'Foto (com leitura automática)',
 };
 const STATUS_LABEL: Record<FormStatus, string> = { open: 'Aberto', progress: 'Em andamento', done: 'Resolvido' };
 
@@ -44,12 +48,14 @@ export function FormCardView({ message, canManage }: { message: Message; canMana
       </div>
       <dl className="form-answers">
         {data.fields.map((f, i) => (
-          <div key={i} className={f.type === 'items' || f.type === 'longtext' ? 'wide' : ''}>
+          <div key={i} className={f.type === 'items' || f.type === 'longtext' || f.type === 'photo' ? 'wide' : ''}>
             <dt>{f.label}</dt>
             <dd>
-              {Array.isArray(f.value)
+              {f.type === 'photo' && typeof f.value === 'object' && !Array.isArray(f.value)
+                ? <img className="form-photo" src={assetUrl((f.value as FormPhoto).thumb)} alt={f.label} onClick={() => openImageViewer(assetUrl((f.value as FormPhoto).url), `${f.label}.jpg`)} />
+                : Array.isArray(f.value)
                 ? <ul>{f.value.map((r, j) => <li key={j}><span>{r.name}</span>{r.qty && <b>{r.qty}</b>}</li>)}</ul>
-                : f.type === 'date' ? new Date(`${f.value}T12:00:00`).toLocaleDateString('pt-BR') : f.value}
+                : f.type === 'date' ? new Date(`${f.value as string}T12:00:00`).toLocaleDateString('pt-BR') : (f.value as string)}
             </dd>
           </div>
         ))}
@@ -71,7 +77,7 @@ export function FormCardView({ message, canManage }: { message: Message; canMana
 
 /* ------------------------------ filling in ------------------------------ */
 
-type Value = string | { name: string; qty: string }[];
+type Value = string | { name: string; qty: string }[] | FormPhoto | null;
 
 export function FillForm({ formId }: { formId: string }) {
   const [form, setForm] = useState<Form | null>(null);
@@ -79,11 +85,12 @@ export function FillForm({ formId }: { formId: string }) {
   const [values, setValues] = useState<Record<string, Value>>({});
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
+  const [suggested, setSuggested] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     api<Form>(`/forms/${formId}`).then((f) => {
       setForm(f);
-      setValues(Object.fromEntries(f.fields.map((x) => [x.id, x.type === 'items' ? [{ name: '', qty: '' }] : ''])));
+      setValues(Object.fromEntries(f.fields.map((x) => [x.id, x.type === 'items' ? [{ name: '', qty: '' }] : x.type === 'photo' ? null : ''])));
     }).catch((e) => setError(e instanceof ApiError ? e.message : 'Não foi possível abrir o formulário'));
   }, [formId]);
 
@@ -96,7 +103,26 @@ export function FillForm({ formId }: { formId: string }) {
   }
   if (!form) return <Dialog title="Formulário">{error ? <p className="error">{error}</p> : <p className="muted">Carregando…</p>}</Dialog>;
 
-  const set1 = (id: string, v: Value) => setValues((s) => ({ ...s, [id]: v }));
+  const set1 = (id: string, v: Value) => { setValues((s) => ({ ...s, [id]: v })); setSuggested((s) => { if (!s.has(id)) return s; const n = new Set(s); n.delete(id); return n; }); };
+  /** Fills the empty fields with what was read from the photo, and marks them so the person checks them. */
+  const applyGuess = (g: InvoiceGuess) => {
+    const mark = new Set<string>();
+    const next: Record<string, Value> = {};
+    for (const f of form.fields) {
+      if (f.type === 'items' || f.type === 'photo' || f.type === 'select' || f.type === 'longtext') continue;
+      if (values[f.id]) continue;
+      const l = f.label.toLowerCase();
+      let v: string | undefined;
+      if (f.type === 'number' && /valor|total|quantia|pre[cç]o/.test(l)) v = g.amount;
+      else if (f.type === 'date' && /venc|pagamento|data/.test(l)) v = g.dueDate;
+      else if (f.type === 'text' && /cnpj|cpf|documento/.test(l)) v = g.cnpj;
+      else if (f.type === 'text' && /fornecedor|empresa|emitente|benefici|nome/.test(l)) v = g.supplier;
+      else if (f.type === 'text' && /n[uú]mero|nota|nf|fatura/.test(l)) v = g.documentNumber;
+      if (v) { next[f.id] = v; mark.add(f.id); }
+    }
+    setValues((s) => ({ ...s, ...next }));
+    setSuggested(mark);
+  };
   const submit = async () => {
     setSending(true); setError(null);
     try {
@@ -112,7 +138,7 @@ export function FillForm({ formId }: { formId: string }) {
     </>}>
       {form.description && <p className="muted">{form.description}</p>}
       {form.fields.map((f) => (
-        <label key={f.id}><span>{f.label}{f.required && <span className="req"> *</span>}</span>
+        <label key={f.id} className={suggested.has(f.id) ? 'suggested' : ''}><span>{f.label}{f.required && <span className="req"> *</span>}{suggested.has(f.id) && <em className="sug"> sugerido pela foto, confira</em>}</span>
           {f.type === 'text' && <input value={values[f.id] as string} maxLength={500} onChange={(e) => set1(f.id, e.target.value)} />}
           {f.type === 'longtext' && <textarea rows={3} value={values[f.id] as string} maxLength={2000} onChange={(e) => set1(f.id, e.target.value)} />}
           {f.type === 'number' && <input inputMode="decimal" value={values[f.id] as string} onChange={(e) => set1(f.id, e.target.value)} />}
@@ -123,11 +149,42 @@ export function FillForm({ formId }: { formId: string }) {
               {f.options.map((o) => <option key={o} value={o}>{o}</option>)}
             </select>
           )}
+          {f.type === 'photo' && <PhotoField value={values[f.id] as FormPhoto | null} onChange={(v) => set1(f.id, v)} onText={(t) => applyGuess(parseInvoice(t))} />}
           {f.type === 'items' && <ItemsEditor rows={values[f.id] as { name: string; qty: string }[]} onChange={(r) => set1(f.id, r)} />}
         </label>
       ))}
       {error && <p className="error">{error}</p>}
     </Dialog>
+  );
+}
+
+/** Choose or take a photo: it is shrunk, uploaded and read on this device to suggest the other fields. */
+function PhotoField({ value, onChange, onText }: { value: FormPhoto | null; onChange: (v: FormPhoto | null) => void; onText: (t: string) => void }) {
+  const [state, setState] = useState<'idle' | 'sending' | 'reading' | 'done' | 'failed'>('idle');
+  const [error, setError] = useState<string | null>(null);
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const pick = async (file: File | undefined) => {
+    if (!file) return;
+    setError(null); setState('sending');
+    try {
+      const { full, thumb } = await shrinkImage(file);
+      setBlobUrl(URL.createObjectURL(thumb));
+      const [url, thumbUrl] = await Promise.all([uploadImage(full), uploadImage(thumb)]);
+      onChange({ url, thumb: thumbUrl });
+      setState('reading');
+      try { onText(await readText(full)); setState('done'); } catch { setState('failed'); }
+    } catch (e) { setState('idle'); setError(e instanceof ApiError ? e.message : 'Não foi possível enviar a foto'); }
+  };
+  const label = { idle: '', sending: 'Enviando a foto…', reading: 'Lendo a foto… (na primeira vez, baixa o leitor, pode levar um pouco)', done: 'Foto lida. Confira os campos marcados.', failed: 'Não consegui ler a foto, preencha à mão.' }[state];
+  return (
+    <div className="photo-field">
+      {(blobUrl || value) && <img className="form-photo" src={blobUrl ?? assetUrl(value!.thumb)} alt="Foto" />}
+      <label className="btn small file-btn"><Camera size={14} /> {value ? 'Trocar foto' : 'Tirar ou escolher foto'}
+        <input type="file" accept="image/*" hidden onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = ''; }} />
+      </label>
+      {label && <small className="muted">{label}</small>}
+      {error && <small className="error">{error}</small>}
+    </div>
   );
 }
 
@@ -198,7 +255,7 @@ function ExportForm({ form }: { form: Form }) {
       if (!res.ok) throw new Error('Não foi possível gerar a planilha');
       const url = URL.createObjectURL(await res.blob());
       const a = document.createElement('a');
-      a.href = url; a.download = `${form.name.replace(/[^\w-]+/g, '_')}${month ? `_${month}` : ''}.csv`;
+      a.href = url; a.download = `${form.name.replace(/[^\w-]+/g, '_')}${month ? `_${month}` : ''}.xlsx`;
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       closeModal();
@@ -209,7 +266,7 @@ function ExportForm({ form }: { form: Form }) {
       <button className="btn ghost" onClick={closeModal}>Cancelar</button>
       <button className="btn primary" disabled={busy} onClick={download}><Download size={15} /> Baixar</button>
     </>}>
-      <p className="muted">Todas as respostas de "{form.name}" do mês escolhido, em um arquivo que abre direto no Excel. Deixe o mês vazio para baixar tudo.</p>
+      <p className="muted">Todas as respostas de "{form.name}" do mês escolhido, em um arquivo do Excel, com a miniatura da foto em cada linha. Deixe o mês vazio para baixar tudo.</p>
       <label>Mês<input type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></label>
       {error && <p className="error">{error}</p>}
     </Dialog>

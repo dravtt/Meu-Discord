@@ -714,6 +714,8 @@ describe('forms', () => {
         { id: 'setor', label: 'Setor', type: 'select', required: true, options: ['Cozinha', 'Bar'] },
         { id: 'itens', label: 'Itens', type: 'items', required: true },
         { id: 'obs', label: 'Observação', type: 'longtext', required: false },
+        { id: 'foto', label: 'Foto', type: 'photo', required: false },
+        { id: 'qtd', label: 'Valor', type: 'number', required: false },
       ],
     };
     await api().post(`/api/servers/${srv.id}/forms`).set(auth(staff)).send(form).expect(403);
@@ -731,13 +733,18 @@ describe('forms', () => {
 
     const ownerSocket = await connect(owner);
     const staffSocket = await connect(staff);
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+    const up = (await api().post('/api/uploads/image').set(auth(staff)).attach('file', png, { filename: 'f.png', contentType: 'image/png' }).expect(201)).body.url;
+    await api().post(`/api/forms/${created.id}/submit`).set(auth(staff)).send({ values: { setor: 'Cozinha', itens: [{ name: 'Sal', qty: '2 kg' }], foto: { url: 'https://evil.example/x.png' } } }).expect(400);
     const arrived = nextEvent(ownerSocket, 'message:create');
-    await api().post(`/api/forms/${created.id}/submit`).set(auth(staff)).send({ values: { setor: 'Cozinha', itens: [{ name: 'Sal', qty: '2 kg' }, { name: '', qty: '' }], obs: '' } }).expect(201);
+    await api().post(`/api/forms/${created.id}/submit`).set(auth(staff)).send({ values: { setor: 'Cozinha', itens: [{ name: 'Sal', qty: '2 kg' }, { name: '', qty: '' }], obs: '', foto: { url: up, thumb: up }, qtd: '1.250,90' } }).expect(201);
     const card = await arrived;
     expect(card.data).toMatchObject({ type: 'form_card', status: 'open', formName: 'Estoque em falta' });
     expect(card.data.fields).toEqual([
       { label: 'Setor', type: 'select', value: 'Cozinha' },
       { label: 'Itens', type: 'items', value: [{ name: 'Sal', qty: '2 kg' }] },
+      { label: 'Foto', type: 'photo', value: { url: up, thumb: up } },
+      { label: 'Valor', type: 'number', value: '1.250,90' },
     ]);
     expect(card.author.id).toBe(staff.id);
 
@@ -747,13 +754,23 @@ describe('forms', () => {
     const done = await api().post(`/api/channels/${inbox.id}/messages/${card.id}/status`).set(auth(owner)).send({ status: 'done' }).expect(200);
     expect(done.body.data).toMatchObject({ status: 'done', statusBy: { id: owner.id } });
     expect(await notified).toMatchObject({ formName: 'Estoque em falta', status: 'done' });
-    const csv = await api().get(`/api/forms/${created.id}/export`).set(auth(owner)).expect(200);
-    expect(csv.headers['content-type']).toContain('text/csv');
-    expect(csv.text.startsWith('\ufeffData;Hora;Pedido por;Situação;Resolvido por;Setor;Itens;Observação')).toBe(true);
-    expect(csv.text).toContain(';Resolvido;');
-    expect(csv.text).toContain('Cozinha;Sal (2 kg);');
+    const xlsx = await api().get(`/api/forms/${created.id}/export`).set(auth(owner)).buffer(true).parse((r, cb) => { const c: Buffer[] = []; r.on('data', (d: Buffer) => c.push(d)); r.on('end', () => cb(null, Buffer.concat(c))); }).expect(200);
+    expect(xlsx.headers['content-type']).toContain('spreadsheetml');
+    const ExcelJS = (await import('exceljs')).default;
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(xlsx.body);
+    const ws = wb.getWorksheet('Respostas')!;
+    expect((ws.getRow(1).values as any[]).slice(1)).toEqual(['Data', 'Hora', 'Pedido por', 'Situação', 'Resolvido por', 'Setor', 'Itens', 'Observação', 'Foto', 'Foto (link)', 'Valor']);
+    expect(ws.getRow(2).getCell(4).value).toBe('Resolvido');
+    expect(ws.getRow(2).getCell(6).value).toBe('Cozinha');
+    expect(ws.getRow(2).getCell(7).value).toBe('Sal (2 kg)');
+    expect(ws.getRow(2).getCell(11).value).toBe(1250.9);
+    expect((ws.getRow(2).getCell(10).value as any).hyperlink).toContain(up);
+    expect(ws.getImages().length).toBe(1);
     await api().get(`/api/forms/${created.id}/export`).set(auth(staff)).expect(403);
-    await api().get(`/api/forms/${created.id}/export?month=2001-01`).set(auth(owner)).expect(200).then((r) => expect(r.text.trim().split(/\r?\n/).length).toBe(1));
+    const empty = await api().get(`/api/forms/${created.id}/export?month=2001-01`).set(auth(owner)).buffer(true).parse((r, cb) => { const c: Buffer[] = []; r.on('data', (d: Buffer) => c.push(d)); r.on('end', () => cb(null, Buffer.concat(c))); }).expect(200);
+    const wb2 = new ExcelJS.Workbook(); await wb2.xlsx.load(empty.body);
+    expect(wb2.getWorksheet('Respostas')!.rowCount).toBe(1);
     ownerSocket.close(); staffSocket.close();
   });
 });

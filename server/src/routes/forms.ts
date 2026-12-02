@@ -1,5 +1,9 @@
 import { Router } from 'express';
+import path from 'node:path';
+import { readFile } from 'node:fs/promises';
+import ExcelJS from 'exceljs';
 import { z } from 'zod';
+import { config } from '../config.js';
 import { one, query } from '../db.js';
 import { requireAuth, uid } from '../auth.js';
 import { badRequest, notFound } from '../errors.js';
@@ -12,7 +16,7 @@ import { getPublicUser, loadMessage } from '../serializers.js';
 export const formsRouter = Router();
 formsRouter.use(requireAuth);
 
-const FIELD_TYPES = ['text', 'longtext', 'number', 'date', 'select', 'items'] as const;
+const FIELD_TYPES = ['text', 'longtext', 'number', 'date', 'select', 'items', 'photo'] as const;
 const fieldSchema = z.object({
   id: z.string().regex(/^[a-z0-9]{1,20}$/),
   label: z.string().trim().min(1).max(80),
@@ -107,7 +111,15 @@ formsRouter.post('/forms/:formId/post', async (req, res) => {
   res.status(201).json(message);
 });
 
-function cleanValue(field: Field, raw: unknown): string | { name: string; qty: string }[] | null {
+const UPLOAD_URL = /^\/uploads\/[\w.-]{1,100}$/;
+
+function cleanValue(field: Field, raw: unknown): string | { name: string; qty: string }[] | { url: string; thumb: string } | null {
+  if (field.type === 'photo') {
+    const p = raw as { url?: unknown; thumb?: unknown } | null | undefined;
+    if (!p || typeof p !== 'object' || !p.url) { if (field.required) throw badRequest(`Envie a foto: ${field.label}`); return null; }
+    if (typeof p.url !== 'string' || !UPLOAD_URL.test(p.url) || (p.thumb !== undefined && (typeof p.thumb !== 'string' || !UPLOAD_URL.test(p.thumb)))) throw badRequest(`Foto inválida em "${field.label}"`);
+    return { url: p.url, thumb: (p.thumb as string | undefined) ?? p.url };
+  }
   const empty = raw === undefined || raw === null || raw === '' || (Array.isArray(raw) && raw.length === 0);
   if (field.type === 'items') {
     const rows = Array.isArray(raw) ? raw : [];
@@ -122,7 +134,7 @@ function cleanValue(field: Field, raw: unknown): string | { name: string; qty: s
   const v = String(raw).trim();
   if (field.type === 'text' && v.length > 500) throw badRequest(`"${field.label}" está muito longo`);
   if (field.type === 'longtext' && v.length > 2000) throw badRequest(`"${field.label}" está muito longo`);
-  if (field.type === 'number' && !/^-?\d+([.,]\d+)?$/.test(v)) throw badRequest(`"${field.label}" precisa ser um número`);
+  if (field.type === 'number' && !/^-?(\d{1,3}(\.\d{3})+|\d+)([.,]\d+)?$/.test(v)) throw badRequest(`"${field.label}" precisa ser um número`);
   if (field.type === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw badRequest(`"${field.label}" precisa ser uma data`);
   if (field.type === 'select' && !field.options.includes(v)) throw badRequest(`Escolha uma opção em "${field.label}"`);
   return v;
@@ -167,13 +179,16 @@ formsRouter.post('/channels/:channelId/messages/:messageId/status', async (req, 
   res.json(updated);
 });
 
-const csvCell = (v: string, guard: boolean) => {
-  // A text starting with = + - @ would run as a formula when opened in a spreadsheet.
-  const safe = guard && /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
-  return /[";\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
-};
+/** "1.250,90", "1250,90" or "1250.90" as a number (null when it is not one). */
+function toNumber(v: string): number | null {
+  const t = v.replace(/\s/g, '');
+  const n = Number(t.includes(',') || /^-?\d{1,3}(\.\d{3})+$/.test(t) ? t.replace(/\./g, '').replace(',', '.') : t);
+  return Number.isFinite(n) ? n : null;
+}
 
-/** Answers of one form in a month as a spreadsheet (CSV with ";" and a BOM, so Excel in Portuguese opens it right). */
+const STATUS_PT: Record<string, string> = { open: 'Aberto', progress: 'Em andamento', done: 'Resolvido' };
+
+/** Answers of one form (optionally one month) as an Excel file: real numbers and dates, and the photo thumbnails inside the rows. */
 formsRouter.get('/forms/:formId/export', async (req, res) => {
   const form = await loadForm(String(req.params.formId));
   await requireServer(form.server_id, uid(req), P.MANAGE_SERVER);
@@ -184,25 +199,61 @@ formsRouter.get('/forms/:formId/export', async (req, res) => {
        AND ($2::text IS NULL OR to_char(m.created_at AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM') = $2)
      ORDER BY m.created_at`, [form.id, month ?? null]);
   const fields = form.fields as Field[];
-  const head = ['Data', 'Hora', 'Pedido por', 'Situação', 'Resolvido por', ...fields.map((f) => f.label)];
-  const status: Record<string, string> = { open: 'Aberto', progress: 'Em andamento', done: 'Resolvido' };
-  const lines = [head.map((h) => csvCell(h, false)).join(';')];
+  const base = `${req.protocol}://${req.get('host')}`;
+
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('Respostas');
+  const columns: Partial<ExcelJS.Column>[] = [
+    { header: 'Data', width: 12 }, { header: 'Hora', width: 8 }, { header: 'Pedido por', width: 18 }, { header: 'Situação', width: 14 }, { header: 'Resolvido por', width: 18 },
+  ];
+  for (const f of fields) {
+    if (f.type === 'photo') columns.push({ header: f.label, width: 14 }, { header: `${f.label} (link)`, width: 14 });
+    else columns.push({ header: f.label, width: f.type === 'longtext' || f.type === 'items' ? 40 : f.type === 'number' || f.type === 'date' ? 14 : 24 });
+  }
+  ws.columns = columns;
+  ws.getRow(1).font = { bold: true };
+  ws.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE6EFE9' } };
+  ws.views = [{ state: 'frozen', ySplit: 1 }];
+
+  let n = 0;
   for (const r of rows) {
+    n++;
     const d = new Date(r.created_at);
-    const date = d.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
-    const time = d.toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
-    const cells = [date, time, r.display_name, status[r.data.status] ?? '', r.data.statusBy?.name ?? ''].map((c) => csvCell(String(c), true));
+    const brt = new Date(d.getTime() - 3 * 3600_000); // Brasília time, written as if it were UTC so Excel shows it as is
+    const cells: unknown[] = [new Date(Date.UTC(brt.getUTCFullYear(), brt.getUTCMonth(), brt.getUTCDate())), d.toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' }), r.display_name, STATUS_PT[r.data.status] ?? '', r.data.statusBy?.name ?? ''];
+    const photos: { col: number; thumb: string }[] = [];
     for (const f of fields) {
       const a = (r.data.fields as any[]).find((x) => x.label === f.label);
-      if (!a) { cells.push(''); continue; }
-      if (Array.isArray(a.value)) cells.push(csvCell(a.value.map((i: any) => (i.qty ? `${i.name} (${i.qty})` : i.name)).join(' | '), true));
-      else if (f.type === 'date') cells.push(String(a.value).split('-').reverse().join('/'));
-      else cells.push(csvCell(String(a.value), f.type !== 'number'));
+      if (f.type === 'photo') {
+        if (a?.value?.url) { photos.push({ col: cells.length, thumb: a.value.thumb }); cells.push('', { text: 'Abrir foto', hyperlink: `${base}${a.value.url}` }); } else cells.push('', '');
+      } else if (!a) cells.push('');
+      else if (Array.isArray(a.value)) cells.push(a.value.map((i: any) => (i.qty ? `${i.name} (${i.qty})` : i.name)).join('\n'));
+      else if (f.type === 'number') cells.push(toNumber(String(a.value)) ?? String(a.value));
+      else if (f.type === 'date') cells.push(new Date(`${a.value}T12:00:00Z`));
+      else cells.push(String(a.value));
     }
-    lines.push(cells.join(';'));
+    const row = ws.addRow(cells);
+    row.getCell(1).numFmt = 'dd/mm/yyyy';
+    row.alignment = { vertical: 'top', wrapText: true };
+    fields.forEach((f, i) => {
+      const cell = row.getCell(6 + i + fields.slice(0, i).filter((x) => x.type === 'photo').length);
+      if (f.type === 'date') cell.numFmt = 'dd/mm/yyyy';
+      if (f.type === 'number') cell.numFmt = '#,##0.00';
+    });
+    for (const p of photos) {
+      const file = path.join(path.resolve(config.uploadDir), path.basename(p.thumb));
+      const ext = path.extname(file).toLowerCase();
+      const extension = ext === '.png' ? 'png' : ext === '.gif' ? 'gif' : ext === '.jpg' || ext === '.jpeg' ? 'jpeg' : null;
+      if (!extension) continue;
+      try {
+        const id = wb.addImage({ buffer: (await readFile(file)) as any, extension });
+        ws.addImage(id, { tl: { col: p.col + 0.05, row: n + 0.05 }, ext: { width: 85, height: 85 } });
+        row.height = 70;
+      } catch { /* the file is gone: leave the cell empty */ }
+    }
   }
-  const file = `${String(form.name).replace(/[^\w\-]+/g, '_').slice(0, 40)}${month ? `_${month}` : ''}.csv`;
-  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  const file = `${String(form.name).replace(/[^\w\-]+/g, '_').slice(0, 40)}${month ? `_${month}` : ''}.xlsx`;
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', `attachment; filename="${file}"`);
-  res.send('\ufeff' + lines.join('\r\n') + '\r\n');
+  res.send(Buffer.from(await wb.xlsx.writeBuffer()));
 });
