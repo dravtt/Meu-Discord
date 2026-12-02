@@ -747,6 +747,13 @@ describe('forms', () => {
     const done = await api().post(`/api/channels/${inbox.id}/messages/${card.id}/status`).set(auth(owner)).send({ status: 'done' }).expect(200);
     expect(done.body.data).toMatchObject({ status: 'done', statusBy: { id: owner.id } });
     expect(await notified).toMatchObject({ formName: 'Estoque em falta', status: 'done' });
+    const csv = await api().get(`/api/forms/${created.id}/export`).set(auth(owner)).expect(200);
+    expect(csv.headers['content-type']).toContain('text/csv');
+    expect(csv.text.startsWith('\ufeffData;Hora;Pedido por;Situação;Resolvido por;Setor;Itens;Observação')).toBe(true);
+    expect(csv.text).toContain(';Resolvido;');
+    expect(csv.text).toContain('Cozinha;Sal (2 kg);');
+    await api().get(`/api/forms/${created.id}/export`).set(auth(staff)).expect(403);
+    await api().get(`/api/forms/${created.id}/export?month=2001-01`).set(auth(owner)).expect(200).then((r) => expect(r.text.trim().split(/\r?\n/).length).toBe(1));
     ownerSocket.close(); staffSocket.close();
   });
 });

@@ -1,6 +1,6 @@
-import { ArrowDown, ArrowUp, CheckCircle2, ClipboardList, Clock, Plus, RotateCcw, Trash2, Send } from 'lucide-react';
+import { ArrowDown, ArrowUp, CheckCircle2, ClipboardList, Clock, Download, Plus, RotateCcw, Trash2, Send } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { api, ApiError } from '../lib/api';
+import { api, ApiError, API_BASE, getToken } from '../lib/api';
 import { findChannel, memberName } from '../lib/store';
 import type { Channel, Form, FormCardData, FormButtonData, FormField, FormFieldType, FormStatus, Message, Server } from '../lib/types';
 import { closeModal, confirmDialog, Dialog, openModal } from './Modal';
@@ -175,12 +175,44 @@ export function FormsManager({ server }: { server: Server }) {
           </div>
           <div className="row gap">
             <button className="btn small" onClick={() => openModal(<PostButton server={server} form={f} />)}>Enviar botão para um canal</button>
+            <button className="btn small" onClick={() => openModal(<ExportForm form={f} />)}><Download size={14} /> Planilha</button>
             <button className="btn small" onClick={() => setEditing(f)}>Editar</button>
             <button className="btn small ghost danger" onClick={() => confirmDialog('Excluir formulário', `Excluir "${f.name}"? Os pedidos já enviados continuam nos canais, mas o botão deixa de funcionar.`, 'Excluir', async () => { await api(`/forms/${f.id}`, { method: 'DELETE' }); void reload(); })}>Excluir</button>
           </div>
         </div>
       ))}
     </section>
+  );
+}
+
+/** Downloads the answers of a month as a spreadsheet file. */
+function ExportForm({ form }: { form: Form }) {
+  const now = new Date();
+  const [month, setMonth] = useState(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const download = async () => {
+    setBusy(true); setError(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/forms/${form.id}/export${month ? `?month=${month}` : ''}`, { headers: { Authorization: `Bearer ${getToken() ?? ''}` } });
+      if (!res.ok) throw new Error('Não foi possível gerar a planilha');
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement('a');
+      a.href = url; a.download = `${form.name.replace(/[^\w-]+/g, '_')}${month ? `_${month}` : ''}.csv`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      closeModal();
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <Dialog title="Baixar planilha" footer={<>
+      <button className="btn ghost" onClick={closeModal}>Cancelar</button>
+      <button className="btn primary" disabled={busy} onClick={download}><Download size={15} /> Baixar</button>
+    </>}>
+      <p className="muted">Todas as respostas de "{form.name}" do mês escolhido, em um arquivo que abre direto no Excel. Deixe o mês vazio para baixar tudo.</p>
+      <label>Mês<input type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></label>
+      {error && <p className="error">{error}</p>}
+    </Dialog>
   );
 }
 

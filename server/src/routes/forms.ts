@@ -166,3 +166,43 @@ formsRouter.post('/channels/:channelId/messages/:messageId/status', async (req, 
   }
   res.json(updated);
 });
+
+const csvCell = (v: string, guard: boolean) => {
+  // A text starting with = + - @ would run as a formula when opened in a spreadsheet.
+  const safe = guard && /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
+  return /[";\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+};
+
+/** Answers of one form in a month as a spreadsheet (CSV with ";" and a BOM, so Excel in Portuguese opens it right). */
+formsRouter.get('/forms/:formId/export', async (req, res) => {
+  const form = await loadForm(String(req.params.formId));
+  await requireServer(form.server_id, uid(req), P.MANAGE_SERVER);
+  const { month } = z.object({ month: z.string().regex(/^\d{4}-\d{2}$/).optional() }).parse(req.query);
+  const rows = await query(
+    `SELECT m.created_at, m.data, u.display_name FROM messages m JOIN users u ON u.id = m.author_id
+     WHERE m.data->>'type' = 'form_card' AND m.data->>'formId' = $1
+       AND ($2::text IS NULL OR to_char(m.created_at AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM') = $2)
+     ORDER BY m.created_at`, [form.id, month ?? null]);
+  const fields = form.fields as Field[];
+  const head = ['Data', 'Hora', 'Pedido por', 'Situação', 'Resolvido por', ...fields.map((f) => f.label)];
+  const status: Record<string, string> = { open: 'Aberto', progress: 'Em andamento', done: 'Resolvido' };
+  const lines = [head.map((h) => csvCell(h, false)).join(';')];
+  for (const r of rows) {
+    const d = new Date(r.created_at);
+    const date = d.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+    const time = d.toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
+    const cells = [date, time, r.display_name, status[r.data.status] ?? '', r.data.statusBy?.name ?? ''].map((c) => csvCell(String(c), true));
+    for (const f of fields) {
+      const a = (r.data.fields as any[]).find((x) => x.label === f.label);
+      if (!a) { cells.push(''); continue; }
+      if (Array.isArray(a.value)) cells.push(csvCell(a.value.map((i: any) => (i.qty ? `${i.name} (${i.qty})` : i.name)).join(' | '), true));
+      else if (f.type === 'date') cells.push(String(a.value).split('-').reverse().join('/'));
+      else cells.push(csvCell(String(a.value), f.type !== 'number'));
+    }
+    lines.push(cells.join(';'));
+  }
+  const file = `${String(form.name).replace(/[^\w\-]+/g, '_').slice(0, 40)}${month ? `_${month}` : ''}.csv`;
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${file}"`);
+  res.send('\ufeff' + lines.join('\r\n') + '\r\n');
+});
