@@ -2,7 +2,7 @@ import { io, type Socket } from 'socket.io-client';
 import { API_BASE, api, getToken } from './api';
 import { addMessage, applyUserUpdate, findChannel, get, patchServer, removeMessage, removeServer, set, updateMessage, upsertMember, upsertRole, upsertServer } from './store';
 import type { Channel, Member, Message, Relationship, Role, Server, User, VoiceState } from './types';
-import { notifyForMessage, notifyIncomingCall } from './notify';
+import { notifyForMessage, notifyFormStatus, notifyIncomingCall } from './notify';
 import { onRingStopped, useCall, useIncomingCall } from './voice';
 import { resumeCall } from './session';
 import { signOutWith } from './accounts';
@@ -70,6 +70,7 @@ export function connectSocket() {
     }
     notifyForMessage(m, viewing);
   });
+  socket.on('form:status', (p: { formName: string; status: 'progress' | 'done'; byName: string }) => notifyFormStatus(p.formName, p.status, p.byName));
   socket.on('message:update', (m: Message) => updateMessage(m));
   socket.on('message:delete', ({ id, channelId }: { id: string; channelId: string }) => removeMessage(channelId, id));
   socket.on('reaction:update', ({ channelId, messageId, reactions }: { channelId: string; messageId: string; reactions: { emoji: string; count: number; users: string[] }[] }) => {

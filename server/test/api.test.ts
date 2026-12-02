@@ -697,3 +697,58 @@ describe('adding an e-mail to an old account', () => {
     expect(me.body.badges).toContain('verified');
   });
 });
+
+describe('forms', () => {
+  it('builds a form, posts its button, turns answers into a card and tracks the status', async () => {
+    const owner = await register('formdono');
+    const staff = await register('formequipe');
+    const srv = (await api().post('/api/servers').set(auth(owner)).send({ name: 'Empresa' }).expect(201)).body;
+    const textId = srv.channels.find((c: any) => c.type === 'text').id;
+    const inbox = (await api().post(`/api/servers/${srv.id}/channels`).set(auth(owner)).send({ name: 'pedidos-adm' }).expect(201)).body;
+    const inv = await api().post(`/api/servers/${srv.id}/invites`).set(auth(owner)).send({}).expect(201);
+    await api().post(`/api/invites/${inv.body.code}`).set(auth(staff)).expect(200);
+
+    const form = {
+      name: 'Estoque em falta', description: 'Liste o que acabou', buttonLabel: 'Pedir compra', targetChannelId: inbox.id,
+      fields: [
+        { id: 'setor', label: 'Setor', type: 'select', required: true, options: ['Cozinha', 'Bar'] },
+        { id: 'itens', label: 'Itens', type: 'items', required: true },
+        { id: 'obs', label: 'Observação', type: 'longtext', required: false },
+      ],
+    };
+    await api().post(`/api/servers/${srv.id}/forms`).set(auth(staff)).send(form).expect(403);
+    const created = (await api().post(`/api/servers/${srv.id}/forms`).set(auth(owner)).send(form).expect(201)).body;
+    await api().post(`/api/servers/${srv.id}/forms`).set(auth(owner)).send({ ...form, targetChannelId: voiceIdOf(srv) }).expect(400);
+
+    const btn = (await api().post(`/api/forms/${created.id}/post`).set(auth(owner)).send({ channelId: textId }).expect(201)).body;
+    expect(btn.data).toMatchObject({ type: 'form_button', formId: created.id, buttonLabel: 'Pedir compra' });
+    await api().patch(`/api/channels/${textId}/messages/${btn.id}`).set(auth(owner)).send({ content: 'x' }).expect(403);
+    await api().get(`/api/forms/${created.id}`).set(auth(staff)).expect(200);
+
+    // Validation.
+    await api().post(`/api/forms/${created.id}/submit`).set(auth(staff)).send({ values: { setor: 'Cozinha' } }).expect(400);
+    await api().post(`/api/forms/${created.id}/submit`).set(auth(staff)).send({ values: { setor: 'Garagem', itens: [{ name: 'Sal', qty: '2' }] } }).expect(400);
+
+    const ownerSocket = await connect(owner);
+    const staffSocket = await connect(staff);
+    const arrived = nextEvent(ownerSocket, 'message:create');
+    await api().post(`/api/forms/${created.id}/submit`).set(auth(staff)).send({ values: { setor: 'Cozinha', itens: [{ name: 'Sal', qty: '2 kg' }, { name: '', qty: '' }], obs: '' } }).expect(201);
+    const card = await arrived;
+    expect(card.data).toMatchObject({ type: 'form_card', status: 'open', formName: 'Estoque em falta' });
+    expect(card.data.fields).toEqual([
+      { label: 'Setor', type: 'select', value: 'Cozinha' },
+      { label: 'Itens', type: 'items', value: [{ name: 'Sal', qty: '2 kg' }] },
+    ]);
+    expect(card.author.id).toBe(staff.id);
+
+    // Only people who manage messages in that channel can change the status.
+    await api().post(`/api/channels/${inbox.id}/messages/${card.id}/status`).set(auth(staff)).send({ status: 'done' }).expect(403);
+    const notified = nextEvent(staffSocket, 'form:status');
+    const done = await api().post(`/api/channels/${inbox.id}/messages/${card.id}/status`).set(auth(owner)).send({ status: 'done' }).expect(200);
+    expect(done.body.data).toMatchObject({ status: 'done', statusBy: { id: owner.id } });
+    expect(await notified).toMatchObject({ formName: 'Estoque em falta', status: 'done' });
+    ownerSocket.close(); staffSocket.close();
+  });
+});
+
+const voiceIdOf = (srv: any) => srv.channels.find((c: any) => c.type === 'voice').id;

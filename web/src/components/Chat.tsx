@@ -20,6 +20,7 @@ import { GroupIcon, GroupSettings } from './modals/GroupSettings';
 import { StyledName } from '../lib/nameStyle';
 import { ReportDialog } from './Moderation';
 import { INVITE_URL, InviteEmbed } from './modals/ServerModals';
+import { FormButtonCard, FormCardView } from './Forms';
 
 const EMPTY: Message[] = [];
 
@@ -232,7 +233,9 @@ function MessageItem({ message: m, prev, channel, perms }: { message: Message; p
               </div>
             )}
             {editing ? <EditBox message={m} /> : (
-              <div className="content">
+              m.data ? (
+                m.data.type === 'form_button' ? <FormButtonCard data={m.data} /> : <FormCardView message={m} canManage={canManage} />
+              ) : <div className="content">
                 {renderContent(m.content, serverId, openChannel)}
                 {m.editedAt && <span className="edited">(editado)</span>}
                 {m.pinned && <span className="edited pinned-flag" title="Fixada"><Pin size={12} /></span>}
@@ -257,7 +260,7 @@ function MessageItem({ message: m, prev, channel, perms }: { message: Message; p
               {has(perms, P.SEND_MESSAGES) && <button title="Responder" onClick={() => set((s) => ({ replyTo: { ...s.replyTo, [channel.id]: m } }))}><Reply size={18} /></button>}
               {channel.type === 'text' && !m.threadId && has(perms, P.CREATE_THREADS) && <button title="Criar tópico" onClick={() => openModal(<NewThreadModal channel={channel} message={m} />)}><MessagesSquare size={18} /></button>}
               {(isDm || canManage) && <button title={m.pinned ? 'Desafixar' : 'Fixar'} onClick={() => api(`/channels/${channel.id}/pins/${m.id}`, { method: m.pinned ? 'DELETE' : 'PUT' })}><Pin size={18} /></button>}
-              {isMine && <button title="Editar" onClick={() => set({ editing: m.id })}><Pencil size={18} /></button>}
+              {isMine && !m.data && <button title="Editar" onClick={() => set({ editing: m.id })}><Pencil size={18} /></button>}
               {(isMine || canManage) && <button title="Apagar" className="danger" onClick={(e) => {
                 const del = () => api(`/channels/${channel.id}/messages/${m.id}`, { method: 'DELETE' });
                 if (e.shiftKey) void del(); else confirmDialog('Apagar mensagem', 'Tem certeza que quer apagar esta mensagem?', 'Apagar', del);

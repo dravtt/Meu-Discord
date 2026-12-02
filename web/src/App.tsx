@@ -51,7 +51,7 @@ export function App() {
         void joinInviteFromUrl();
       })
       .catch((e) => setError(e.message));
-    onNotificationClick((channelId) => openChannel(channelId));
+    onNotificationClick((channelId) => { if (channelId) openChannel(channelId); });
     // Invite links pasted into the address bar while the app is open.
     const onHash = () => { void joinInviteFromUrl(); };
     window.addEventListener('hashchange', onHash);

@@ -18,6 +18,7 @@ import { uploadsRouter } from './routes/uploads.js';
 import { soundboardRouter } from './routes/soundboard.js';
 import { gamesRouter } from './routes/games.js';
 import { moderationRouter } from './routes/moderation.js';
+import { formsRouter } from './routes/forms.js';
 
 // Only quick-tunnel hosts, and only from cloudflared on this machine: Cloudflare routes by Host, so a
 // request that came through our tunnel carries our tunnel's name; anything else could be forged.
@@ -73,7 +74,7 @@ export function createApp() {
     } catch (e) { next(e); }
   });
   app.get('/api/public-url', (_req, res) => res.json({ url: config.publicUrl || lastPublicUrl }));
-  for (const router of [authRouter, relationshipsRouter, serversRouter, channelsRouter, messagesRouter, dmsRouter, invitesRouter, voiceRouter, uploadsRouter, soundboardRouter, gamesRouter, moderationRouter]) {
+  for (const router of [authRouter, relationshipsRouter, serversRouter, channelsRouter, messagesRouter, dmsRouter, invitesRouter, voiceRouter, uploadsRouter, soundboardRouter, gamesRouter, moderationRouter, formsRouter]) {
     app.use('/api', router);
   }
   // In production the API also serves the web build, so web and desktop share one origin.

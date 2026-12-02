@@ -64,6 +64,17 @@ export function notifyIncomingCall(channelId: string, callerName: string) {
   }
 }
 
+/** Tells the person who filled a form that someone picked it up or resolved it. */
+export function notifyFormStatus(formName: string, status: 'progress' | 'done', byName: string) {
+  if (get().me?.status === 'dnd') return;
+  playMessage();
+  if (document.hasFocus() || !usePrefs.getState().desktopNotifications) return;
+  const title = status === 'done' ? 'Pedido resolvido' : 'Pedido em andamento';
+  const body = `${formName}${byName ? ` · ${byName}` : ''}`;
+  if (native) return native.notify({ title, body, channelId: '' });
+  if ('Notification' in window && Notification.permission === 'granted') new Notification(title, { body, silent: true });
+}
+
 export function updateBadge(count: number) {
   native?.setBadge(count);
   document.title = count > 0 ? `(${count}) Voka` : 'Voka';

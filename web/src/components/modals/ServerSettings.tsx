@@ -9,8 +9,9 @@ import type { Invite, Role, Server, User } from '../../lib/types';
 import { Avatar } from '../Avatar';
 import { closeModal, confirmDialog, openModal } from '../Modal';
 import { inviteLink } from './ServerModals';
+import { FormsManager } from '../Forms';
 
-type Tab = 'overview' | 'roles' | 'members' | 'invites' | 'bans' | 'spam';
+type Tab = 'overview' | 'roles' | 'members' | 'invites' | 'forms' | 'bans' | 'spam';
 
 export function ServerSettings({ serverId }: { serverId: string }) {
   const server = useStore((s) => s.servers[serverId]);
@@ -23,6 +24,7 @@ export function ServerSettings({ serverId }: { serverId: string }) {
     ['roles', 'Cargos', has(perms, P.MANAGE_ROLES)],
     ['members', 'Membros', has(perms, P.KICK_MEMBERS) || has(perms, P.MANAGE_ROLES) || has(perms, P.BAN_MEMBERS)],
     ['invites', 'Convites', has(perms, P.MANAGE_SERVER)],
+    ['forms', 'Formulários', has(perms, P.MANAGE_SERVER)],
     ['bans', 'Banimentos', has(perms, P.BAN_MEMBERS)],
     ['spam', 'Registro de spam', has(perms, P.MANAGE_SERVER)],
   ];
@@ -47,6 +49,7 @@ export function ServerSettings({ serverId }: { serverId: string }) {
         {current === 'roles' && <Roles server={server} />}
         {current === 'members' && <Members server={server} />}
         {current === 'invites' && <Invites server={server} />}
+        {current === 'forms' && <FormsManager server={server} />}
         {current === 'bans' && <Bans server={server} />}
       </div>
     </div>

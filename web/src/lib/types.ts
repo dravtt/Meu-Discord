@@ -130,8 +130,21 @@ export interface Message {
   attachments: Attachment[];
   reactions: Reaction[];
   replyTo: { id: string; content?: string; authorId?: string; authorName?: string; deleted?: boolean } | null;
+  /** Structured content: a form button or a submitted form card. null for normal messages. */
+  data?: FormButtonData | FormCardData | null;
   /** Client-only: message is still being sent. */
   pending?: boolean;
+}
+
+export type FormFieldType = 'text' | 'longtext' | 'number' | 'date' | 'select' | 'items';
+export interface FormField { id: string; label: string; type: FormFieldType; required: boolean; options: string[] }
+export interface Form { id: string; serverId: string; name: string; description: string; buttonLabel: string; fields: FormField[]; targetChannelId: string | null }
+export interface FormButtonData { type: 'form_button'; formId: string; name: string; description: string; buttonLabel: string }
+export type FormStatus = 'open' | 'progress' | 'done';
+export interface FormCardData {
+  type: 'form_card'; formId: string; formName: string; status: FormStatus;
+  fields: { label: string; type: FormFieldType; value: string | { name: string; qty: string }[] }[];
+  statusBy: { id: string; name: string } | null; statusAt: string | null;
 }
 
 export interface Relationship { user: User; type: 'friend' | 'incoming' | 'outgoing' | 'blocked' }
