@@ -2,7 +2,7 @@
  * Picks the useful numbers out of the text read from a photo of an invoice (Angola: Kwanza, NIF of 10 digits).
  * Everything here is a suggestion: the person always checks it before sending.
  */
-export interface InvoiceGuess { amount?: string; dueDate?: string; nif?: string; supplier?: string; documentNumber?: string; items?: { name: string; qty: string }[] }
+export interface InvoiceGuess { amount?: string; dueDate?: string; nif?: string; supplier?: string; documentNumber?: string; items?: { name: string; qty: string }[]; iva?: string; subtotal?: string }
 
 /** "1 250 000,00", "1.250.000,00" or "1,250,000.00" -> number of the value written. */
 const MONEY = /(?<![\d.,])(\d{1,3}(?:[.\s ]\d{3})*,\d{2}|\d{1,3}(?:,\d{3})*\.\d{2}|\d+,\d{2})(?![\d])/g;
@@ -39,6 +39,20 @@ export function parseInvoice(raw: string): InvoiceGuess {
     }
   }
   if (best) guess.amount = formatAmount(best.v);
+
+  // IVA: the last value of each line that talks about IVA (one line per rate), added up. Subtotal: the line named so.
+  let iva = 0; let hasIva = false;
+  for (const line of lines) {
+    if (!/\biva\b/i.test(line) || /total\s*a\s*pagar|incluid|isento/i.test(line)) continue;
+    const vals = [...line.replace(/\d+(?:[.,]\d+)?\s*%/g, '').matchAll(MONEY)].map((mm) => amountToNumber(mm[1])).filter((v) => v > 0);
+    if (vals.length) { iva += vals[vals.length - 1]; hasIva = true; }
+  }
+  if (hasIva) guess.iva = formatAmount(iva);
+  for (const line of lines) {
+    if (!/sub\s*-?\s*total|total\s*il[ií]quido|base\s*tribut/i.test(line)) continue;
+    const vals = [...line.matchAll(MONEY)].map((mm) => amountToNumber(mm[1])).filter((v) => v > 0);
+    if (vals.length) { guess.subtotal = formatAmount(vals[vals.length - 1]); break; }
+  }
 
   // Date: the one next to "vencimento" / "pagar até"; otherwise the first valid date.
   const dates: { iso: string; venc: boolean }[] = [];

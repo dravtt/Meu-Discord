@@ -141,7 +141,9 @@ export function FillForm({ formId }: { formId: string }) {
       if (values[f.id]) continue;
       const l = f.label.toLowerCase();
       let v: string | undefined;
-      if (f.type === 'number' && /valor|total|quantia|pre[cç]o/.test(l)) v = g.amount;
+      if (f.type === 'number' && /\biva\b|imposto/.test(l)) v = g.iva;
+      else if (f.type === 'number' && /sub\s*-?\s*total|il[ií]quido|base/.test(l)) v = g.subtotal;
+      else if (f.type === 'number' && /valor|total|quantia|pre[cç]o/.test(l)) v = g.amount;
       else if (f.type === 'date' && /venc|pagamento|data/.test(l)) v = g.dueDate;
       else if (f.type === 'nif') v = g.nif;
       else if (f.type === 'text' && /fornecedor|empresa|emitente|benefici|nome/.test(l)) v = g.supplier;
