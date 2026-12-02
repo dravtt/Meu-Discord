@@ -21,6 +21,19 @@ function money(v: string) {
   return Number.isFinite(n) ? n.toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : v;
 }
 
+/** Groups the thousands while typing: 1254000,5 -> 1 254 000,5 (the server accepts the spaces). */
+function groupNumber(raw: string) {
+  let t = raw.replace(/[\s\u00a0]/g, '');
+  if (!t.includes(',') && /\.\d{1,2}$/.test(t)) t = t.replace(/\.(\d{1,2})$/, ',$1');
+  t = t.replace(/\./g, '');
+  const neg = t.startsWith('-');
+  t = t.replace(/[^\d,]/g, '');
+  const i = t.indexOf(',');
+  const int = (i < 0 ? t : t.slice(0, i)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  const dec = i < 0 ? '' : ',' + t.slice(i + 1).replace(/,/g, '').slice(0, 2);
+  return (neg ? '-' : '') + int + dec;
+}
+
 function when(iso: string) {
   return new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
@@ -125,7 +138,7 @@ export function FillForm({ formId }: { formId: string }) {
       else if (f.type === 'nif') v = g.nif;
       else if (f.type === 'text' && /fornecedor|empresa|emitente|benefici|nome/.test(l)) v = g.supplier;
       else if (f.type === 'text' && /n[uú]mero|nota|nf|fatura|factura/.test(l)) v = g.documentNumber;
-      if (v) { next[f.id] = v; mark.add(f.id); }
+      if (v) { next[f.id] = f.type === 'number' ? groupNumber(v) : v; mark.add(f.id); }
     }
     setValues((s) => ({ ...s, ...next }));
     setSuggested(mark);
@@ -149,7 +162,7 @@ export function FillForm({ formId }: { formId: string }) {
           {f.type === 'text' && <input value={values[f.id] as string} maxLength={500} onChange={(e) => set1(f.id, e.target.value)} />}
           {f.type === 'longtext' && <textarea rows={3} value={values[f.id] as string} maxLength={2000} onChange={(e) => set1(f.id, e.target.value)} />}
           {f.type === 'nif' && <input inputMode="numeric" maxLength={10} placeholder="10 dígitos" value={values[f.id] as string} onChange={(e) => set1(f.id, e.target.value.replace(/\D/g, '').slice(0, 10))} />}
-          {f.type === 'number' && <input inputMode="decimal" value={values[f.id] as string} onChange={(e) => set1(f.id, e.target.value)} />}
+          {f.type === 'number' && <input inputMode="decimal" value={values[f.id] as string} onChange={(e) => set1(f.id, groupNumber(e.target.value))} />}
           {f.type === 'date' && <input type="date" value={values[f.id] as string} onChange={(e) => set1(f.id, e.target.value)} />}
           {f.type === 'select' && (
             <select value={values[f.id] as string} onChange={(e) => set1(f.id, e.target.value)}>
